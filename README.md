@@ -294,7 +294,7 @@ Perkiraan harga on-demand us-east-1 (dibulatkan) dengan konfigurasi default:
 | Resource | Per jam | Per hari (24 jam) |
 |---|---|---|
 | 2 × EC2 t3.micro | $0.0208 | $0.50 |
-| RDS db.t3.micro Single-AZ + 20 GB gp3 | ~$0.019 | ~$0.46 |
+| RDS db.t3.micro Single-AZ + 20 GB gp2 | ~$0.019 | ~$0.46 |
 | ALB (+ LCU minimal) | ~$0.025 | ~$0.60 |
 | NAT Gateway + Elastic IP | ~$0.050 | ~$1.20 |
 | CloudFront, S3, Secrets Manager (3 secret), CloudWatch | ≈ $0 – 0.01 | ~$0.15 |

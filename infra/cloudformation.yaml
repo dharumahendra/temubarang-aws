@@ -399,7 +399,7 @@ Resources:
       MasterUsername: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
       MasterUserPassword: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
       AllocatedStorage: '20'
-      StorageType: gp3
+      StorageType: gp2
       StorageEncrypted: true
       PubliclyAccessible: false
       MultiAZ: !If [IsMultiAZ, true, false]
@@ -509,7 +509,7 @@ Resources:
           - DeviceName: /dev/xvda
             Ebs:
               VolumeSize: 8
-              VolumeType: gp3
+              VolumeType: gp2
               Encrypted: true
               DeleteOnTermination: true
         TagSpecifications:
