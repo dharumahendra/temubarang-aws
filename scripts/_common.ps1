@@ -6,7 +6,7 @@ $env:AWS_REGION = $Region
 $env:AWS_DEFAULT_REGION = $Region
 $env:AWS_PAGER = ''
 $Root = Split-Path -Parent $PSScriptRoot
-$EvidenceDir = Join-Path $Root 'docs\evidence'
+$EvidenceDir = Join-Path $Root 'docs/evidence'
 $RawDir = Join-Path $EvidenceDir 'raw'
 New-Item -ItemType Directory -Force -Path $RawDir | Out-Null
 

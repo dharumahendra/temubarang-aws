@@ -166,7 +166,7 @@ if ($Scenarios -contains 'E') {
   function Get-PhotoStatus {
     try {
       $r = Invoke-WebRequest -UseBasicParsing -Uri "$($env:BASE_URL)/api/items/$($item.id)/photo" -TimeoutSec 20
-      $sha = [BitConverter]::ToString((New-Object Security.Cryptography.SHA256Managed).ComputeHash($r.RawContentStream.ToArray())).Replace('-', '').ToLower()
+      $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r.RawContentStream.ToArray())).Replace('-', '').ToLower()
       return "HTTP $([int]$r.StatusCode), sha256 $($sha.Substring(0,16))... (cocok dgn asli: $($sha -eq $item.photoSha))"
     } catch { return "HTTP $([int]$_.Exception.Response.StatusCode) ($($_.Exception.Message.Split('.')[0]))" }
   }

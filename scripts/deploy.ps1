@@ -59,15 +59,15 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) "temubarang-build-$PID"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Path $stage | Out-Null
 Write-Host "==> Membangun paket aplikasi versi $version" -ForegroundColor Cyan
-Copy-Item -Recurse (Join-Path $root 'app\src'), (Join-Path $root 'app\public') $stage
-Copy-Item (Join-Path $root 'app\package.json'), (Join-Path $root 'app\package-lock.json') $stage
+Copy-Item -Recurse (Join-Path $root 'app/src'), (Join-Path $root 'app/public') $stage
+Copy-Item (Join-Path $root 'app/package.json'), (Join-Path $root 'app/package-lock.json') $stage
 Push-Location $stage
 try {
   & npm ci --omit=dev --no-audit --no-fund --loglevel=error
   if ($LASTEXITCODE -ne 0) { throw 'npm ci gagal' }
 } finally { Pop-Location }
 $tarball = Join-Path ([IO.Path]::GetTempPath()) "app-$version.tar.gz"
-& tar.exe -czf $tarball -C $stage .
+& tar -czf $tarball -C $stage .
 if ($LASTEXITCODE -ne 0) { throw 'tar gagal' }
 $artifactKey = "releases/app-$version.tar.gz"
 Invoke-Aws s3 cp $tarball "s3://$artifactBucket/$artifactKey" --only-show-errors | Out-Null
@@ -99,7 +99,7 @@ if ($AlarmEmail) { $params += "AlarmEmail=$AlarmEmail" }
 
 Write-Host "==> Deploy stack $StackName (pembuatan awal +-20 menit: RDS, NAT, CloudFront)" -ForegroundColor Cyan
 $deployArgs = @('cloudformation', 'deploy', '--stack-name', $StackName,
-  '--template-file', (Join-Path $root 'infra\cloudformation.yaml'),
+  '--template-file', (Join-Path $root 'infra/cloudformation.yaml'),
   '--parameter-overrides') + $params + @('--tags', 'Project=temubarang', 'Owner=535960', '--no-fail-on-empty-changeset')
 if ($DisableRollback) { $deployArgs += '--disable-rollback' }
 & aws @deployArgs
