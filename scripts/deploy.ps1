@@ -20,9 +20,9 @@ param(
   [switch]$DisableRollback,
   # Opsional: URL paket aplikasi siap pakai (mis. aset GitHub Release). Bila diisi, langkah build + upload S3 dilewati.
   [string]$ArtifactUrl = '',
-  # Untuk lingkungan lab yang menolak secretsmanager:GetRandomPassword (mis. AWS Academy Sandbox):
-  # nilai rahasia dibangkitkan di sini (RNG kriptografis) dan dikirim sebagai parameter NoEcho.
-  [switch]$LocalSecrets
+  # Untuk lab yang tidak mengizinkan Secrets Manager (mis. AWS Academy Sandbox): password DB & API key
+  # dibangkitkan di sini (RNG kriptografis) dan disimpan sebagai SSM Parameter Store SecureString (KMS).
+  [switch]$SsmSecrets
 )
 
 function New-RandomToken([int]$Length) {
@@ -116,12 +116,20 @@ $params = @(
   "CloudFrontPrefixListId=$prefixList"
 )
 if ($AlarmEmail) { $params += "AlarmEmail=$AlarmEmail" }
-if ($LocalSecrets) {
+if ($SsmSecrets) {
+  $params += 'SecretStore=ssm'
+  foreach ($p in @(@{ Name = "/$StackName/db-password"; Len = 32 }, @{ Name = "/$StackName/api-key"; Len = 40 })) {
+    & aws ssm get-parameter --name $p.Name --query Parameter.Name --output text 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Invoke-Aws ssm put-parameter --name $p.Name --type SecureString --value (New-RandomToken $p.Len) `
+        --description "TemuBarang $StackName (dibangkitkan deploy.ps1)" --tags Key=Project,Value=temubarang | Out-Null
+      Write-Host "    SSM SecureString $($p.Name) dibuat (nilai acak, tidak ditampilkan)"
+    }
+  }
   & aws cloudformation describe-stacks --stack-name $StackName --query 'Stacks[0].StackStatus' --output text 2>$null | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    # Stack baru: bangkitkan nilai acak. Pada update, parameter yang tidak disebut memakai nilai sebelumnya.
-    $params += @("DbPasswordValue=$(New-RandomToken 32)", "ApiKeyValue=$(New-RandomToken 40)", "OriginVerifyValue=$(New-RandomToken 48)")
-    Write-Host "    Rahasia dibangkitkan lokal (RNG kriptografis) -> Secrets Manager; tidak ditampilkan/disimpan di disk."
+    # Stack baru: nilai header origin acak. Pada update, parameter yang tidak disebut memakai nilai sebelumnya.
+    $params += "OriginVerifyValue=$(New-RandomToken 48)"
   }
 }
 

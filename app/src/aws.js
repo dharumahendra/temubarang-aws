@@ -1,12 +1,20 @@
 'use strict';
 
 const { SecretsManagerClient, GetSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
+const { SSMClient, GetParameterCommand } = require('@aws-sdk/client-ssm');
 
 /** Ambil secret JSON dari AWS Secrets Manager (kredensial via IAM instance profile). */
 async function getSecretJson(secretId, region) {
   const client = new SecretsManagerClient({ region });
   const res = await client.send(new GetSecretValueCommand({ SecretId: secretId }));
   return JSON.parse(res.SecretString);
+}
+
+/** Ambil parameter SSM SecureString (didekripsi oleh KMS lewat SSM; kredensial via instance profile). */
+async function getSecureParameter(name, region) {
+  const client = new SSMClient({ region });
+  const res = await client.send(new GetParameterCommand({ Name: name, WithDecryption: true }));
+  return res.Parameter.Value;
 }
 
 /**
@@ -42,4 +50,4 @@ async function getInstanceMeta(timeoutMs = 1000) {
   }
 }
 
-module.exports = { getSecretJson, getInstanceMeta };
+module.exports = { getSecretJson, getSecureParameter, getInstanceMeta };

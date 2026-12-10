@@ -224,6 +224,29 @@ aws secretsmanager get-secret-value --secret-id <ApiKeySecretArn> --query Secret
 Opsi `deploy.ps1`: `-NoCloudFront` (ALB publik HTTP), `-NoNat` (EC2 diberi IP publik, lebih murah), `-MultiAZ` (RDS Multi-AZ),
 `-AlarmEmail you@example.com`, `-DisableRollback` (untuk debugging).
 
+### Jalur alternatif: AWS Academy Sandbox tanpa CloudShell (yang dipakai untuk bukti di repo ini)
+
+Deployment bukti di repo ini dijalankan di **AWS Academy Cloud Foundations – Sandbox** (us-east-1). Di lingkungan itu
+CloudShell dan WebSocket Session Manager tidak bisa dibuka dari jaringan penguji, upload file lewat Console dibatasi,
+dan `secretsmanager:GetRandomPassword` ditolak. Solusinya, tanpa menyalin kredensial ke mana pun:
+
+1. Luncurkan satu EC2 sementara **`temubarang-deployer`** (AL2023, t3.small, `LabInstanceProfile`, tanpa key pair/SSH)
+   dengan user data:
+   ```bash
+   #!/bin/bash
+   curl -fsSL https://raw.githubusercontent.com/dharumahendra/temubarang-aws/main/scripts/deployer-userdata.sh | bash
+   ```
+2. [`scripts/deployer-userdata.sh`](scripts/deployer-userdata.sh) memasang git, Node.js 22, dan PowerShell 7, meng-clone
+   repo, lalu menjalankan [`scripts/sandbox-run.sh`](scripts/sandbox-run.sh):
+   `deploy.ps1 -ArtifactUrl <aset GitHub Release v1.0.0> -LocalSecrets`, kemudian `run-all-tests.ps1`.
+3. Progres (`status.txt`), log, dan bundel bukti diunggah ke bucket privat `temubarang-evidence-<akun>` lalu disalin
+   ke `docs/evidence/`. Perintah lanjutan (mis. `MODE=cleanup`) dikirim lewat **SSM Run Command**.
+
+`-ArtifactUrl` membuat EC2 mengunduh paket aplikasi dari GitHub Release (lewat NAT), bukan dari bucket artefak S3.
+`-LocalSecrets` membangkitkan password DB, API key, dan header origin dengan RNG kriptografis di deployer, lalu
+mengirimnya sebagai parameter **NoEcho** ke Secrets Manager (`SecretString`). Nilainya tidak pernah dicetak atau
+disimpan ke disk. Di Learner Lab biasa, Secrets Manager tetap membangkitkannya sendiri (`GenerateSecretString`).
+
 **Update aplikasi.** Ubah kode → jalankan `./scripts/deploy.ps1` lagi. Versi baru diunggah sebagai objek S3 baru,
 parameter `ArtifactKey` berubah, Launch Template mendapat versi baru, lalu CloudFormation melakukan **rolling update**
 ASG (`MinInstancesInService = 2`, satu per satu, menunggu `cfn-signal` dari instance baru) **tanpa downtime**.
@@ -280,6 +303,9 @@ Wajib dilakukan setelah pengambilan bukti dan rekaman video selesai:
 Script ini (1) mengosongkan bucket foto **termasuk semua versi & delete marker**, (2) menghapus stack CloudFormation
 (CloudFront, ALB, NAT Gateway + Elastic IP, ASG/EC2, RDS tanpa final snapshot, secret, alarm, dashboard, VPC),
 (3) menghapus bucket artefak, lalu (4) **memverifikasi** tidak ada EC2/RDS/ALB/NAT/CloudFront yang tersisa.
+DB parameter group sengaja ber-`DeletionPolicy: Retain`, karena sebagian lab menolak `rds:DeleteDBParameterGroup`.
+Resource ini tidak berbayar dan ikut terhapus saat sesi sandbox di-reset. Di sandbox, terminate juga EC2
+`temubarang-deployer` dan kosongkan/hapus bucket `temubarang-evidence-*`.
 
 Cleanup manual (jika script tidak bisa dipakai): kosongkan bucket `temubarang-photobucket-*` (Console → Empty) →
 CloudFormation → stack `temubarang` → **Delete** → hapus bucket `temubarang-artifacts-*` → cek EC2, RDS, VPC → NAT

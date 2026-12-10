@@ -33,9 +33,15 @@ function Get-StackOutputs {
 function Initialize-TestEnv($Outputs) {
   $env:BASE_URL = $Outputs.AppUrl
   $env:ALB_DNS = $Outputs.AlbDnsName
-  $secret = Invoke-AwsText secretsmanager get-secret-value --secret-id $Outputs.ApiKeySecretArn --query SecretString
-  $env:API_KEY = ($secret | ConvertFrom-Json).apiKey
-  Write-Host "Target: $($env:BASE_URL)  (API key dimuat dari Secrets Manager, ****$($env:API_KEY.Substring($env:API_KEY.Length - 4)))"
+  if ($Outputs.ApiKeySecretArn) {
+    $secret = Invoke-AwsText secretsmanager get-secret-value --secret-id $Outputs.ApiKeySecretArn --query SecretString
+    $env:API_KEY = ($secret | ConvertFrom-Json).apiKey
+    $src = 'Secrets Manager'
+  } else {
+    $env:API_KEY = Invoke-AwsText ssm get-parameter --name $Outputs.ApiKeyParamName --with-decryption --query Parameter.Value
+    $src = 'SSM SecureString'
+  }
+  Write-Host "Target: $($env:BASE_URL)  (API key dimuat dari $src, ****$($env:API_KEY.Substring($env:API_KEY.Length - 4)))"
 }
 
 function Add-TestEvent([string]$File, [string]$Message) {

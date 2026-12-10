@@ -72,6 +72,11 @@ if ($stackExists) {
 
 Write-Host "==> 3/3 Menghapus bucket artefak $artifactBucket" -ForegroundColor Cyan
 if (Clear-VersionedBucket $artifactBucket) { & aws s3api delete-bucket --bucket $artifactBucket }
+# Parameter SSM SecureString (hanya ada bila deploy memakai -SsmSecrets)
+foreach ($p in @("/$StackName/db-password", "/$StackName/api-key")) {
+  & aws ssm delete-parameter --name $p 2>$null
+  if ($LASTEXITCODE -eq 0) { Write-Host "    parameter $p dihapus" }
+}
 
 Write-Host "==> Verifikasi sisa resource (seharusnya kosong)" -ForegroundColor Cyan
 & aws ec2 describe-instances --filters "Name=tag:Project,Values=temubarang" "Name=instance-state-name,Values=pending,running,stopping,stopped" `

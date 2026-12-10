@@ -8,7 +8,8 @@ function int(value, fallback) {
 /**
  * Semua konfigurasi dibaca dari environment variable.
  * Di EC2, nilainya ditulis oleh user data ke /etc/temubarang.env (hanya ARN/nama, BUKAN rahasia).
- * Rahasia (password DB dan API key) diambil saat runtime dari AWS Secrets Manager.
+ * Rahasia (password DB dan API key) diambil saat runtime dari AWS Secrets Manager, atau dari
+ * SSM Parameter Store (SecureString, KMS) di lab yang tidak mengizinkan Secrets Manager.
  */
 function loadConfig(env = process.env) {
   return {
@@ -24,11 +25,14 @@ function loadConfig(env = process.env) {
     dbSecretArn: env.DB_SECRET_ARN,
     dbUser: env.DB_USER,
     dbPassword: env.DB_PASSWORD,
+    // Alternatif Secrets Manager: nama parameter SSM SecureString berisi password DB
+    dbPasswordParam: env.DB_PASSWORD_PARAM,
     // 'verify' (default, CA Amazon RDS) | 'insecure' (dev lokal: TLS tanpa verifikasi) | 'false'
     dbSsl: env.DB_SSL || 'verify',
 
     apiKeySecretArn: env.API_KEY_SECRET_ARN,
     apiKey: env.API_KEY,
+    apiKeyParam: env.API_KEY_PARAM,
 
     photoBucket: env.PHOTO_BUCKET,
     photoMaxBytes: int(env.PHOTO_MAX_BYTES, 2 * 1024 * 1024),

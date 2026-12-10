@@ -85,21 +85,19 @@ Parameters:
     Type: String
     Default: ''
     Description: ID managed prefix list com.amazonaws.global.cloudfront.origin-facing (diisi otomatis oleh deploy.ps1).
-  DbPasswordValue:
+  SecretStore:
     Type: String
-    Default: ''
-    NoEcho: true
-    Description: (Opsional, sandbox tanpa GetRandomPassword) password master DB acak dari deploy.ps1 -LocalSecrets.
-  ApiKeyValue:
-    Type: String
-    Default: ''
-    NoEcho: true
-    Description: (Opsional) API key acak dari deploy.ps1 -LocalSecrets.
+    Default: secretsmanager
+    AllowedValues: [secretsmanager, ssm]
+    Description: >-
+      Penyimpanan rahasia. secretsmanager (default, Learner Lab) = dibangkitkan Secrets Manager.
+      ssm = lab tanpa izin Secrets Manager (mis. AWS Academy Sandbox): password DB & API key berupa
+      SSM SecureString /<stack>/db-password dan /<stack>/api-key yang dibuat deploy.ps1 -SsmSecrets.
   OriginVerifyValue:
     Type: String
     Default: ''
     NoEcho: true
-    Description: (Opsional) nilai header X-Origin-Verify acak dari deploy.ps1 -LocalSecrets.
+    Description: (Hanya SecretStore=ssm) nilai acak header X-Origin-Verify dari deploy.ps1 -SsmSecrets.
   AlarmEmail:
     Type: String
     Default: ''
@@ -113,7 +111,9 @@ Conditions:
     - !Condition UseCloudFront
     - !Not [!Equals [!Ref CloudFrontPrefixListId, '']]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
-  UseLocalSecrets: !Not [!Equals [!Ref DbPasswordValue, '']]
+  UseSsm: !Equals [!Ref SecretStore, ssm]
+  UseSecretsManager: !Not [!Condition UseSsm]
+  OriginSecretInSm: !And [!Condition UseCloudFront, !Condition UseSecretsManager]
   IsMultiAZ: !Equals [!Ref DbMultiAZ, 'true']
 
 Resources:
@@ -350,24 +350,18 @@ Resources:
   # =====================================================================
   DbSecret:
     Type: AWS::SecretsManager::Secret
+    Condition: UseSecretsManager
     Properties:
       Description: !Sub 'Kredensial master RDS ${AWS::StackName}'
-      # Learner Lab: dibangkitkan Secrets Manager. Sandbox tanpa secretsmanager:GetRandomPassword:
-      # nilai acak dibangkitkan deploy.ps1 (-LocalSecrets) dan dikirim sebagai parameter NoEcho.
-      GenerateSecretString: !If
-        - UseLocalSecrets
-        - !Ref AWS::NoValue
-        - SecretStringTemplate: '{"username":"tbadmin"}'
-          GenerateStringKey: password
-          PasswordLength: 32
-          ExcludePunctuation: true
-      SecretString: !If
-        - UseLocalSecrets
-        - !Sub '{"username":"tbadmin","password":"${DbPasswordValue}"}'
-        - !Ref AWS::NoValue
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"tbadmin"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
 
   DbSecretAttachment:
     Type: AWS::SecretsManager::SecretTargetAttachment
+    Condition: UseSecretsManager
     Properties:
       SecretId: !Ref DbSecret
       TargetId: !Ref Database
@@ -375,36 +369,25 @@ Resources:
 
   ApiKeySecret:
     Type: AWS::SecretsManager::Secret
+    Condition: UseSecretsManager
     Properties:
       Description: !Sub 'API key operasi tulis ${AWS::StackName} (header x-api-key)'
-      GenerateSecretString: !If
-        - UseLocalSecrets
-        - !Ref AWS::NoValue
-        - SecretStringTemplate: '{}'
-          GenerateStringKey: apiKey
-          PasswordLength: 40
-          ExcludePunctuation: true
-      SecretString: !If
-        - UseLocalSecrets
-        - !Sub '{"apiKey":"${ApiKeyValue}"}'
-        - !Ref AWS::NoValue
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: apiKey
+        PasswordLength: 40
+        ExcludePunctuation: true
 
   OriginVerifySecret:
     Type: AWS::SecretsManager::Secret
-    Condition: UseCloudFront
+    Condition: OriginSecretInSm
     Properties:
       Description: !Sub 'Header rahasia X-Origin-Verify CloudFront -> ALB ${AWS::StackName}'
-      GenerateSecretString: !If
-        - UseLocalSecrets
-        - !Ref AWS::NoValue
-        - SecretStringTemplate: '{}'
-          GenerateStringKey: value
-          PasswordLength: 48
-          ExcludePunctuation: true
-      SecretString: !If
-        - UseLocalSecrets
-        - !Sub '{"value":"${OriginVerifyValue}"}'
-        - !Ref AWS::NoValue
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: value
+        PasswordLength: 48
+        ExcludePunctuation: true
 
   # =====================================================================
   # Data tier: RDS MySQL 8.4 (terenkripsi, privat, TLS wajib, backup otomatis)
@@ -435,8 +418,14 @@ Resources:
       EngineVersion: !Ref DbEngineVersion
       DBInstanceClass: !Ref DbInstanceClass
       DBName: temubarang
-      MasterUsername: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
-      MasterUserPassword: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
+      MasterUsername: !If
+        - UseSsm
+        - tbadmin
+        - !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
+      MasterUserPassword: !If
+        - UseSsm
+        - !Sub '{{resolve:ssm-secure:/${AWS::StackName}/db-password}}'
+        - !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
       AllocatedStorage: '20'
       StorageType: gp2
       StorageEncrypted: true
@@ -599,7 +588,7 @@ Resources:
               chmod -R u=rwX,go=rX /opt/temubarang
               chown temubarang:temubarang /var/log/temubarang
 
-              # 3) Konfigurasi: hanya endpoint & ARN (BUKAN rahasia). Rahasia diambil runtime dari Secrets Manager.
+              # 3) Konfigurasi: hanya endpoint & ARN/nama parameter (BUKAN rahasia). Rahasia diambil runtime dari Secrets Manager / SSM SecureString.
               cat > /etc/temubarang.env <<EOF
               NODE_ENV=production
               PORT=3000
@@ -608,8 +597,7 @@ Resources:
               DB_HOST=${Database.Endpoint.Address}
               DB_PORT=${Database.Endpoint.Port}
               DB_NAME=temubarang
-              DB_SECRET_ARN=${DbSecret}
-              API_KEY_SECRET_ARN=${ApiKeySecret}
+              ${SecretEnv}
               PHOTO_BUCKET=${PhotoBucket}
               TRUST_PROXY=${TrustProxy}
               EOF
@@ -668,6 +656,10 @@ Resources:
               done
               fail "aplikasi tidak siap dalam 7,5 menit"
             - TrustProxy: !If [UseCloudFront, '2', '1']
+              SecretEnv: !If
+                - UseSsm
+                - !Sub "DB_USER=tbadmin\nDB_PASSWORD_PARAM=/${AWS::StackName}/db-password\nAPI_KEY_PARAM=/${AWS::StackName}/api-key"
+                - !Sub "DB_SECRET_ARN=${DbSecret}\nAPI_KEY_SECRET_ARN=${ApiKeySecret}"
 
   AutoScalingGroup:
     Type: AWS::AutoScaling::AutoScalingGroup
@@ -778,7 +770,10 @@ Resources:
           HttpHeaderConfig:
             HttpHeaderName: X-Origin-Verify
             Values:
-              - !Sub '{{resolve:secretsmanager:${OriginVerifySecret}:SecretString:value}}'
+              - !If
+                - UseSsm
+                - !Ref OriginVerifyValue
+                - !Sub '{{resolve:secretsmanager:${OriginVerifySecret}:SecretString:value}}'
       Actions:
         - Type: forward
           TargetGroupArn: !Ref TargetGroup
@@ -806,7 +801,10 @@ Resources:
               OriginKeepaliveTimeout: 5
             OriginCustomHeaders:
               - HeaderName: X-Origin-Verify
-                HeaderValue: !Sub '{{resolve:secretsmanager:${OriginVerifySecret}:SecretString:value}}'
+                HeaderValue: !If
+                  - UseSsm
+                  - !Ref OriginVerifyValue
+                  - !Sub '{{resolve:secretsmanager:${OriginVerifySecret}:SecretString:value}}'
         DefaultCacheBehavior:
           TargetOriginId: alb-origin
           ViewerProtocolPolicy: redirect-to-https
@@ -943,10 +941,20 @@ Outputs:
     Value: !Ref Database
   DbEndpoint:
     Value: !GetAtt Database.Endpoint.Address
+  SecretStore:
+    Value: !Ref SecretStore
   DbSecretArn:
+    Condition: UseSecretsManager
     Value: !Ref DbSecret
   ApiKeySecretArn:
+    Condition: UseSecretsManager
     Value: !Ref ApiKeySecret
+  DbPasswordParamName:
+    Condition: UseSsm
+    Value: !Sub '/${AWS::StackName}/db-password'
+  ApiKeyParamName:
+    Condition: UseSsm
+    Value: !Sub '/${AWS::StackName}/api-key'
   PhotoBucketName:
     Value: !Ref PhotoBucket
   AppLogGroupName:

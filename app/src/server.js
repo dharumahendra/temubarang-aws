@@ -4,7 +4,7 @@ const { loadConfig } = require('./config');
 const { createApp } = require('./app');
 const { MemoryRepo } = require('./repo/memory');
 const { S3Storage, MemoryStorage } = require('./storage/s3');
-const { getSecretJson, getInstanceMeta } = require('./aws');
+const { getSecretJson, getSecureParameter, getInstanceMeta } = require('./aws');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -24,8 +24,10 @@ async function buildRepo(config) {
     const secret = await getSecretJson(config.dbSecretArn, config.region);
     user = secret.username;
     password = secret.password;
+  } else if (config.dbPasswordParam) {
+    password = await getSecureParameter(config.dbPasswordParam, config.region);
   }
-  if (!config.dbHost || !user || !password) throw new Error('konfigurasi DB tidak lengkap (DB_HOST/DB_SECRET_ARN)');
+  if (!config.dbHost || !user || !password) throw new Error('konfigurasi DB tidak lengkap (DB_HOST/DB_SECRET_ARN/DB_PASSWORD_PARAM)');
 
   let ssl;
   if (config.dbSsl === 'insecure') {
@@ -45,7 +47,8 @@ async function buildRepo(config) {
 async function resolveApiKey(config) {
   if (config.apiKey) return config.apiKey;
   if (config.apiKeySecretArn) return (await getSecretJson(config.apiKeySecretArn, config.region)).apiKey;
-  throw new Error('API key tidak dikonfigurasi (API_KEY atau API_KEY_SECRET_ARN)');
+  if (config.apiKeyParam) return getSecureParameter(config.apiKeyParam, config.region);
+  throw new Error('API key tidak dikonfigurasi (API_KEY, API_KEY_SECRET_ARN, atau API_KEY_PARAM)');
 }
 
 async function main() {

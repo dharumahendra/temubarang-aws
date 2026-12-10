@@ -7,7 +7,7 @@ export HOME=/root AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""
 export PATH=/usr/local/bin:$PATH
 cd /root/temubarang-aws || exit 1
 MODE=${MODE:-all}
-URL=${ARTIFACT_URL:-https://github.com/dharumahendra/temubarang-aws/releases/download/v1.0.0/temubarang-app.tar.gz}
+URL=${ARTIFACT_URL:-https://github.com/dharumahendra/temubarang-aws/releases/download/v1.1.0/temubarang-app.tar.gz}
 ACCT=$(aws sts get-caller-identity --query Account --output text)
 EVB="temubarang-evidence-$ACCT"
 aws s3api head-bucket --bucket "$EVB" 2>/dev/null || {
@@ -44,7 +44,7 @@ if [ "$MODE" = all ] || [ "$MODE" = deploy ]; then
       status "stack lama terhapus: $(stack_status)";;
   esac
   status "deploy mulai"
-  pwsh -NoProfile -File scripts/deploy.ps1 -ArtifactUrl "$URL" -LocalSecrets > /root/deploy.log 2>&1; rc=$?
+  pwsh -NoProfile -File scripts/deploy.ps1 -ArtifactUrl "$URL" -SsmSecrets > /root/deploy.log 2>&1; rc=$?
   put /root/deploy.log deploy.log
   status "deploy selesai rc=$rc"
   [ $rc -ne 0 ] && { aws cloudformation describe-stack-events --stack-name temubarang --max-items 40 --output text > /root/events.txt 2>&1; put /root/events.txt stack-events.txt; exit 1; }

@@ -89,9 +89,20 @@ if ($key -and $key -ne 'None') {
 }
 
 # ---------- Secrets ----------
-foreach ($arn in @($o.DbSecretArn, $o.ApiKeySecretArn)) {
-  $s = Invoke-AwsJson secretsmanager describe-secret --secret-id $arn
-  Add-Check "Secret tersimpan di Secrets Manager: $($s.Name)" $true "Description='$($s.Description)', nilai tidak pernah ditulis ke repo/log"
+if ($o.DbSecretArn) {
+  foreach ($arn in @($o.DbSecretArn, $o.ApiKeySecretArn)) {
+    $s = Invoke-AwsJson secretsmanager describe-secret --secret-id $arn
+    Add-Check "Secret tersimpan di Secrets Manager: $($s.Name)" $true "Description='$($s.Description)', nilai tidak pernah ditulis ke repo/log"
+  }
+} else {
+  foreach ($name in @($o.DbPasswordParamName, $o.ApiKeyParamName)) {
+    $p = (Invoke-AwsJson ssm describe-parameters --parameter-filters "Key=Name,Values=$name").Parameters[0]
+    Add-Check "Rahasia tersimpan terenkripsi di SSM Parameter Store: $name" ($p.Type -eq 'SecureString') "Type=$($p.Type), KeyId=$($p.KeyId), nilai tidak pernah ditulis ke repo/log/user data"
+  }
+  $envFile = 'User data / Launch Template hanya berisi NAMA parameter (DB_PASSWORD_PARAM, API_KEY_PARAM), bukan nilainya'
+  $ud = Invoke-AwsText ec2 describe-launch-template-versions --launch-template-id (Invoke-AwsText autoscaling describe-auto-scaling-groups --auto-scaling-group-names $o.AutoScalingGroupName --query 'AutoScalingGroups[0].LaunchTemplate.LaunchTemplateId') --versions '$Latest' --query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData'
+  $udText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ud))
+  Add-Check 'Launch Template tidak memuat nilai rahasia (hanya nama parameter)' ($udText -match 'API_KEY_PARAM=' -and $udText -notmatch 'API_KEY=\w') $envFile
 }
 Push-Location $Root
 $pattern = '(AKIA|ASIA)[A-Z0-9]{16}|aws_secret_access_key|aws_session_token|BEGIN (RSA )?PRIVATE KEY'
