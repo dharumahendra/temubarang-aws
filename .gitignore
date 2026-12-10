@@ -22,3 +22,6 @@ tests/e2e/.state.json
 Thumbs.db
 .vscode/
 .idea/
+
+tools/report/report.html
+tools/report/.chrome-profile/

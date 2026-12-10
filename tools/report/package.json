@@ -1,0 +1,1 @@
+{"name":"temubarang-report","private":true,"type":"module","description":"Generator laporan PDF pengumpulan (alat bantu, bukan bagian aplikasi)","dependencies":{"marked":"^18.4.1"}}
