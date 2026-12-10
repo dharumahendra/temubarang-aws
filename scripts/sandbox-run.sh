@@ -26,9 +26,25 @@ bundle() {
   aws s3 cp /root/evidence-raw.tgz "s3://$EVB/evidence-raw.tgz" --only-show-errors
 }
 
+stack_status() { aws cloudformation describe-stacks --stack-name temubarang --query 'Stacks[0].StackStatus' --output text 2>/dev/null; }
+
 if [ "$MODE" = all ] || [ "$MODE" = deploy ]; then
+  # Stack gagal dari percobaan sebelumnya -> hapus dulu (resource yang tidak boleh dihapus lab di-retain)
+  for i in $(seq 1 90); do st=$(stack_status); case "$st" in *_IN_PROGRESS) sleep 10;; *) break;; esac; done
+  case "$st" in
+    ROLLBACK_COMPLETE|ROLLBACK_FAILED|DELETE_FAILED|CREATE_FAILED)
+      status "hapus stack gagal sebelumnya ($st)"
+      aws cloudformation delete-stack --stack-name temubarang
+      for i in $(seq 1 60); do st=$(stack_status); [ -z "$st" ] || [ "$st" = DELETE_FAILED ] && break; sleep 10; done
+      if [ "$st" = DELETE_FAILED ]; then
+        keep=$(aws cloudformation describe-stack-resources --stack-name temubarang --query "StackResources[?ResourceStatus=='DELETE_FAILED'].LogicalResourceId" --output text)
+        aws cloudformation delete-stack --stack-name temubarang --retain-resources $keep
+        aws cloudformation wait stack-delete-complete --stack-name temubarang
+      fi
+      status "stack lama terhapus: $(stack_status)";;
+  esac
   status "deploy mulai"
-  pwsh -NoProfile -File scripts/deploy.ps1 -ArtifactUrl "$URL" > /root/deploy.log 2>&1; rc=$?
+  pwsh -NoProfile -File scripts/deploy.ps1 -ArtifactUrl "$URL" -LocalSecrets > /root/deploy.log 2>&1; rc=$?
   put /root/deploy.log deploy.log
   status "deploy selesai rc=$rc"
   [ $rc -ne 0 ] && { aws cloudformation describe-stack-events --stack-name temubarang --max-items 40 --output text > /root/events.txt 2>&1; put /root/events.txt stack-events.txt; exit 1; }

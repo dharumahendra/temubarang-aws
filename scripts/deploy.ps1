@@ -19,8 +19,18 @@ param(
   [string]$AlarmEmail = '',
   [switch]$DisableRollback,
   # Opsional: URL paket aplikasi siap pakai (mis. aset GitHub Release). Bila diisi, langkah build + upload S3 dilewati.
-  [string]$ArtifactUrl = ''
+  [string]$ArtifactUrl = '',
+  # Untuk lingkungan lab yang menolak secretsmanager:GetRandomPassword (mis. AWS Academy Sandbox):
+  # nilai rahasia dibangkitkan di sini (RNG kriptografis) dan dikirim sebagai parameter NoEcho.
+  [switch]$LocalSecrets
 )
+
+function New-RandomToken([int]$Length) {
+  $chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'.ToCharArray()
+  $bytes = New-Object byte[] ($Length * 2)
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  -join (0..($Length - 1) | ForEach-Object { $chars[(([int]$bytes[2 * $_] -shl 8) + $bytes[2 * $_ + 1]) % $chars.Length] })
+}
 
 $ErrorActionPreference = 'Stop'
 $env:AWS_REGION = $Region
@@ -106,6 +116,14 @@ $params = @(
   "CloudFrontPrefixListId=$prefixList"
 )
 if ($AlarmEmail) { $params += "AlarmEmail=$AlarmEmail" }
+if ($LocalSecrets) {
+  & aws cloudformation describe-stacks --stack-name $StackName --query 'Stacks[0].StackStatus' --output text 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    # Stack baru: bangkitkan nilai acak. Pada update, parameter yang tidak disebut memakai nilai sebelumnya.
+    $params += @("DbPasswordValue=$(New-RandomToken 32)", "ApiKeyValue=$(New-RandomToken 40)", "OriginVerifyValue=$(New-RandomToken 48)")
+    Write-Host "    Rahasia dibangkitkan lokal (RNG kriptografis) -> Secrets Manager; tidak ditampilkan/disimpan di disk."
+  }
+}
 
 Write-Host "==> Deploy stack $StackName (pembuatan awal +-20 menit: RDS, NAT, CloudFront)" -ForegroundColor Cyan
 $deployArgs = @('cloudformation', 'deploy', '--stack-name', $StackName,

@@ -85,6 +85,21 @@ Parameters:
     Type: String
     Default: ''
     Description: ID managed prefix list com.amazonaws.global.cloudfront.origin-facing (diisi otomatis oleh deploy.ps1).
+  DbPasswordValue:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: (Opsional, sandbox tanpa GetRandomPassword) password master DB acak dari deploy.ps1 -LocalSecrets.
+  ApiKeyValue:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: (Opsional) API key acak dari deploy.ps1 -LocalSecrets.
+  OriginVerifyValue:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: (Opsional) nilai header X-Origin-Verify acak dari deploy.ps1 -LocalSecrets.
   AlarmEmail:
     Type: String
     Default: ''
@@ -98,6 +113,7 @@ Conditions:
     - !Condition UseCloudFront
     - !Not [!Equals [!Ref CloudFrontPrefixListId, '']]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
+  UseLocalSecrets: !Not [!Equals [!Ref DbPasswordValue, '']]
   IsMultiAZ: !Equals [!Ref DbMultiAZ, 'true']
 
 Resources:
@@ -336,11 +352,19 @@ Resources:
     Type: AWS::SecretsManager::Secret
     Properties:
       Description: !Sub 'Kredensial master RDS ${AWS::StackName}'
-      GenerateSecretString:
-        SecretStringTemplate: '{"username":"tbadmin"}'
-        GenerateStringKey: password
-        PasswordLength: 32
-        ExcludePunctuation: true
+      # Learner Lab: dibangkitkan Secrets Manager. Sandbox tanpa secretsmanager:GetRandomPassword:
+      # nilai acak dibangkitkan deploy.ps1 (-LocalSecrets) dan dikirim sebagai parameter NoEcho.
+      GenerateSecretString: !If
+        - UseLocalSecrets
+        - !Ref AWS::NoValue
+        - SecretStringTemplate: '{"username":"tbadmin"}'
+          GenerateStringKey: password
+          PasswordLength: 32
+          ExcludePunctuation: true
+      SecretString: !If
+        - UseLocalSecrets
+        - !Sub '{"username":"tbadmin","password":"${DbPasswordValue}"}'
+        - !Ref AWS::NoValue
 
   DbSecretAttachment:
     Type: AWS::SecretsManager::SecretTargetAttachment
@@ -353,22 +377,34 @@ Resources:
     Type: AWS::SecretsManager::Secret
     Properties:
       Description: !Sub 'API key operasi tulis ${AWS::StackName} (header x-api-key)'
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: apiKey
-        PasswordLength: 40
-        ExcludePunctuation: true
+      GenerateSecretString: !If
+        - UseLocalSecrets
+        - !Ref AWS::NoValue
+        - SecretStringTemplate: '{}'
+          GenerateStringKey: apiKey
+          PasswordLength: 40
+          ExcludePunctuation: true
+      SecretString: !If
+        - UseLocalSecrets
+        - !Sub '{"apiKey":"${ApiKeyValue}"}'
+        - !Ref AWS::NoValue
 
   OriginVerifySecret:
     Type: AWS::SecretsManager::Secret
     Condition: UseCloudFront
     Properties:
       Description: !Sub 'Header rahasia X-Origin-Verify CloudFront -> ALB ${AWS::StackName}'
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: value
-        PasswordLength: 48
-        ExcludePunctuation: true
+      GenerateSecretString: !If
+        - UseLocalSecrets
+        - !Ref AWS::NoValue
+        - SecretStringTemplate: '{}'
+          GenerateStringKey: value
+          PasswordLength: 48
+          ExcludePunctuation: true
+      SecretString: !If
+        - UseLocalSecrets
+        - !Sub '{"value":"${OriginVerifyValue}"}'
+        - !Ref AWS::NoValue
 
   # =====================================================================
   # Data tier: RDS MySQL 8.4 (terenkripsi, privat, TLS wajib, backup otomatis)
@@ -381,6 +417,9 @@ Resources:
 
   DbParameterGroup:
     Type: AWS::RDS::DBParameterGroup
+    # Retain: sebagian lingkungan lab menolak rds:DeleteDBParameterGroup; parameter group tidak berbayar.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       Description: TemuBarang - wajib TLS untuk semua koneksi
       Family: !Ref DbParameterFamily
