@@ -46,6 +46,7 @@ $badKeyHeaderFile = Join-Path $work 'badkey.txt'
 
 # ---------- helper ----------
 function Write-Step([string]$no, [string]$title, [string]$console) {
+  if ($env:DEMO_CLEAR) { Clear-Host }   # satu langkah per layar (untuk rekaman)
   Write-Host ''
   Write-Host ('=' * 78) -ForegroundColor DarkCyan
   Write-Host " LANGKAH $no  $title" -ForegroundColor Cyan
