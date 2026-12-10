@@ -251,6 +251,11 @@ sedangkan aplikasi membacanya saat runtime (`GetParameter WithDecryption`) lewat
 berisi **nama** parameter. Header rahasia CloudFront→ALB dikirim sebagai parameter **NoEcho**. Di Learner Lab biasa,
 default-nya tetap Secrets Manager (`SecretStore=secretsmanager`, `GenerateSecretString`).
 
+`-NoDbParamGroup` (`DbRequireTls=false`) dipakai karena sandbox juga menolak `rds:ModifyDBParameterGroup`. RDS memakai
+parameter group default, sedangkan TLS tetap dipaksa **di sisi klien**: aplikasi hanya terhubung dengan TLS ≥ 1.2 dan memverifikasi
+sertifikat memakai CA bundle Amazon RDS (`rejectUnauthorized: true`). Di Learner Lab biasa, default-nya parameter group kustom
+`require_secure_transport=1` (TLS dipaksa di sisi server).
+
 **Update aplikasi.** Ubah kode → jalankan `./scripts/deploy.ps1` lagi. Versi baru diunggah sebagai objek S3 baru,
 parameter `ArtifactKey` berubah, Launch Template mendapat versi baru, lalu CloudFormation melakukan **rolling update**
 ASG (`MinInstancesInService = 2`, satu per satu, menunggu `cfn-signal` dari instance baru) **tanpa downtime**.
@@ -290,7 +295,7 @@ terhadap deployment nyata. API key disamarkan (`****xxxx`) dan tanda tangan pres
 | Edge | HTTPS via CloudFront (redirect HTTP→HTTPS), HSTS, ALB hanya menerima prefix list CloudFront **dan** header rahasia (default action 403) |
 | Jaringan | EC2 di subnet privat tanpa IP publik; RDS di subnet tanpa route internet; rantai SG ALB→App→DB; tidak ada port SSH (SSM Session Manager) |
 | Identitas & rahasia | IAM instance profile (tanpa access key di server), IMDSv2 wajib; password DB, API key, dan header origin dibangkitkan acak & disimpan di Secrets Manager (atau SSM SecureString/KMS pada mode `SecretStore=ssm`), tidak pernah di kode/user data |
-| Data | RDS terenkripsi (KMS) + TLS wajib (`require_secure_transport=1`, CA RDS diverifikasi), backup otomatis/PITR; S3 Block Public Access, SSE-S3, versioning, deny non-TLS, presigned URL 5 menit; EBS terenkripsi |
+| Data | RDS terenkripsi (KMS) + TLS wajib (`require_secure_transport=1` di server bila `DbRequireTls=true`, dan selalu di klien: TLS ≥ 1.2 dengan CA RDS diverifikasi), backup otomatis/PITR; S3 Block Public Access, SSE-S3, versioning, deny non-TLS, presigned URL 5 menit; EBS terenkripsi |
 | Aplikasi | API key (perbandingan *timing-safe*) untuk operasi tulis, validasi skema + tolak field asing (mass assignment), query berparameter (anti SQLi), frontend `textContent` + CSP `script-src 'self'` (anti XSS), cek *magic bytes* + batas 2 MB untuk upload, body JSON ≤ 10 KB, rate limit (120/menit baca, 30/menit tulis), `helmet` security headers, error tanpa stack trace |
 | Repository | `.gitignore` untuk kredensial/output, CI memindai pola access key/private key |
 
@@ -340,6 +345,9 @@ ber-IP publik, inbound tetap hanya dari ALB).
 
 - **Learner Lab:** tidak bisa membuat IAM role (memakai `LabInstanceProfile`), tidak ada domain/ACM, sesi 4 jam
   (EC2 berhenti saat sesi berakhir dan menyala lagi saat lab dimulai).
+- **AWS Academy Sandbox (lingkungan bukti):** Secrets Manager, `rds:ModifyDBParameterGroup`/`DeleteDBParameterGroup`,
+  CloudShell, dan pembuatan IAM role tidak diizinkan. RDS hanya single-AZ gp2, dan sesi 3 jam setelah itu semua resource
+  di-reset. Karena itu deployment bukti memakai `SecretStore=ssm`, `DbRequireTls=false`, dan EC2 deployer (lihat §7).
 - HTTPS end-to-end dengan domain sendiri + ACM di ALB, atau **CloudFront VPC Origin** agar ALB bisa internal.
 - **AWS WAF** (managed rules + rate-based rule) di CloudFront menggantikan rate limit in-memory.
 - **Cognito** untuk login petugas per akun, menggantikan API key bersama.

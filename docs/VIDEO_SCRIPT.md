@@ -7,7 +7,7 @@
 
 ## Persiapan sebelum merekam (±10 menit)
 
-1. Pastikan sesi **Learner Lab aktif** (lampu hijau) dan stack `temubarang` berstatus `CREATE_COMPLETE` / `UPDATE_COMPLETE`.
+1. Pastikan sesi **AWS Academy Sandbox aktif** (lampu hijau, sisa waktu > 30 menit; klik **Start Lab** lagi untuk memperpanjang ke 3 jam) dan stack `temubarang` berstatus `CREATE_COMPLETE`. **Sesi sandbox yang habis akan menghapus semua resource**, jadi rekam sebelum waktunya habis.
 2. Buka tab browser berikut **secara berurutan** (supaya tinggal pindah tab):
    1. `docs/img/architecture.png` (diagram)
    2. URL aplikasi CloudFront (`AppUrl` di output stack / `.deploy/outputs.json`)
@@ -16,12 +16,12 @@
    5. EC2 → **Target Groups** → `temubarang-tg` → tab **Targets**
    6. RDS → Databases → instance `temubarang-...` → tab **Connectivity & security**
    7. S3 → bucket `temubarang-photobucket-...` → tab **Permissions**
-   8. Secrets Manager → daftar secret (jangan klik *Retrieve secret value*)
+   8. Systems Manager → **Parameter Store** → `/temubarang/db-password` dan `/temubarang/api-key` (tipe **SecureString**; jangan klik *Show decrypted value* saat merekam)
    9. CloudWatch → Dashboards → `temubarang-dashboard`
    10. Folder `docs/evidence/` di GitHub (atau VS Code)
-3. Ambil API key ke clipboard (jangan ditampilkan di layar):
-   `aws secretsmanager get-secret-value --secret-id <ApiKeySecretArn> --query SecretString --output text`
-   lalu tempel ke panel petugas **sebelum** mulai merekam, atau tempel saat merekam tanpa memperlihatkan isinya (kolomnya bertipe password).
+3. Ambil API key **sebelum merekam**: Systems Manager → Parameter Store → `/temubarang/api-key` → **Show decrypted value** →
+   salin, lalu tempel ke panel petugas di aplikasi (kolomnya bertipe password, jadi nilainya tidak terlihat). Tutup kembali nilai itu
+   sebelum merekam.
 4. Siapkan satu foto barang (JPG/PNG < 2 MB), misalnya foto botol minum.
 5. Tutup notifikasi, perbesar zoom browser ke 110–125%.
 
@@ -32,7 +32,7 @@
 ### 0:00 – 0:20 · Pembukaan
 **Layar:** halaman aplikasi TemuBarang (tab 2).
 
-> "Halo, saya Dharu Bintang Mahendratama, NIU 535960. Ini demo tugas akhir Cloud Computing: **TemuBarang**, papan *lost & found* kampus. Masalahnya, laporan barang hilang di kampus tersebar di grup chat dan mudah tenggelam. TemuBarang menyatukannya dalam satu web dan REST API yang saya deploy di AWS Learner Lab dengan arsitektur tiga lapis yang *highly available*."
+> "Halo, saya Dharu Bintang Mahendratama, NIU 535960. Ini demo tugas akhir Cloud Computing: **TemuBarang**, papan *lost & found* kampus. Masalahnya, laporan barang hilang di kampus tersebar di grup chat dan mudah tenggelam. TemuBarang menyatukannya dalam satu web dan REST API yang saya deploy di AWS (AWS Academy) dengan arsitektur tiga lapis yang *highly available*."
 
 ### 0:20 – 1:10 · Desain arsitektur & alasan pemilihan layanan
 **Layar:** diagram arsitektur (tab 1). Arahkan kursor mengikuti alur dari kiri ke kanan.
@@ -41,7 +41,7 @@
 >
 > Aplikasi Node.js berjalan di **EC2 dalam Auto Scaling Group**: minimal dua instance di dua AZ, di **subnet privat tanpa IP publik**. Kalau satu instance mati, ASG menggantinya otomatis.
 >
-> Data disimpan di **RDS MySQL** di subnet data yang tidak punya route ke internet, terenkripsi, dan wajib TLS. Foto barang disimpan di **S3** yang privat, dengan versioning. Password database dan API key tidak ada di kode. Semuanya dibangkitkan dan disimpan di **Secrets Manager**. Monitoring memakai **CloudWatch**, dan seluruh infrastruktur ini dibuat dari satu template **CloudFormation**.
+> Data disimpan di **RDS MySQL** di subnet data yang tidak punya route ke internet, terenkripsi, dan koneksinya wajib TLS dengan sertifikat RDS yang diverifikasi. Foto barang disimpan di **S3** yang privat, dengan versioning. Password database dan API key tidak ada di kode maupun di user data. Keduanya dibangkitkan acak saat deploy dan disimpan terenkripsi KMS di **SSM Parameter Store (SecureString)**. Di Learner Lab biasa template yang sama memakai Secrets Manager, tapi sandbox ini tidak mengizinkan Secrets Manager. Monitoring memakai **CloudWatch**, dan seluruh infrastruktur ini dibuat dari satu template **CloudFormation**.
 >
 > Kenapa EC2 dan RDS, bukan serverless? Saya ingin kontrol penuh atas jaringan tiga lapis dan ingin mendemonstrasikan *self-healing* Auto Scaling. Trade-off-nya, biaya tetap lebih tinggi dan ada server yang perlu dikelola."
 
@@ -69,8 +69,8 @@
    > "*Publicly accessible: No*, *Encryption: Enabled*, dan security group-nya hanya menerima port 3306 dari security group aplikasi."
 5. **S3 → Permissions**:
    > "*Block all public access: On*, ditambah bucket policy yang menolak akses tanpa TLS. Di tab Properties, versioning aktif."
-6. **Secrets Manager**:
-   > "Tiga secret: kredensial database, API key, dan header rahasia CloudFront. Nilainya dibangkitkan otomatis oleh CloudFormation."
+6. **Systems Manager → Parameter Store**:
+   > "Dua rahasia, password database dan API key, bertipe SecureString yang dienkripsi KMS. EC2 membacanya saat runtime lewat instance profile, jadi tidak ada password di kode atau di user data."
 7. **CloudWatch dashboard**:
    > "Dashboard request ALB, host sehat/tidak sehat, latensi, instance ASG, dan CPU RDS. Ada juga alarm *unhealthy host*, error 5xx, dan CPU RDS yang terhubung ke SNS."
 
@@ -92,11 +92,11 @@
 ### 4:05 – 4:30 · Trade-off & cleanup
 **Layar:** README bagian *Trade-off* dan *Cleanup*.
 
-> "Beberapa trade-off untuk menghemat budget Learner Lab: NAT Gateway hanya satu, RDS single-AZ (Multi-AZ tinggal diaktifkan lewat parameter), dan koneksi CloudFront ke ALB masih HTTP karena Learner Lab tidak punya domain untuk sertifikat ACM. Mitigasinya prefix list dan header rahasia. Setelah video ini, semua resource saya hapus dengan `scripts/cleanup.ps1`. Script itu mengosongkan bucket, menghapus stack, lalu memverifikasi tidak ada resource berbayar yang tersisa. Terima kasih."
+> "Beberapa trade-off karena keterbatasan lab dan budget: NAT Gateway hanya satu, RDS single-AZ (Multi-AZ tinggal diaktifkan lewat parameter), dan koneksi CloudFront ke ALB masih HTTP karena lab tidak punya domain untuk sertifikat ACM. Sandbox juga tidak mengizinkan Secrets Manager dan parameter group RDS kustom, jadi saya memakai SSM SecureString dan TLS yang dipaksa di sisi aplikasi. Mitigasinya prefix list dan header rahasia. Setelah video ini, semua resource saya hapus dengan `scripts/cleanup.ps1`. Script itu mengosongkan bucket, menghapus stack, lalu memverifikasi tidak ada resource berbayar yang tersisa. Terima kasih."
 
 ---
 
 ## Setelah merekam
 1. Unggah video (YouTube *Unlisted* / Google Drive "Anyone with the link") dan tempel link-nya di README bagian **Video demo**.
-2. Jalankan `./scripts/cleanup.ps1` lalu screenshot output verifikasinya (opsional, sebagai bukti cleanup).
+2. Cleanup: AWS Console → Systems Manager → Run Command → jalankan ulang perintah terakhir pada instance `temubarang-deployer`, tetapi dengan `MODE=cleanup` (atau beri tahu Claude untuk melakukannya). Lalu terminate EC2 `temubarang-deployer` dan hapus bucket `temubarang-evidence-*`. Di Learner Lab biasa cukup `./scripts/cleanup.ps1`.
 3. Pastikan repository GitHub berstatus **Public**.
