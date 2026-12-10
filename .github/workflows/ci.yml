@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: Unit test aplikasi
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  infra:
+    name: Lint template CloudFormation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cfn-lint
+      - run: cfn-lint infra/cloudformation.yaml
+
+  secrets-scan:
+    name: Pindai kredensial bocor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tolak access key / private key di repository
+        run: |
+          if git grep -nIE '(AKIA|ASIA)[A-Z0-9]{16}|aws_secret_access_key\s*=|BEGIN (RSA )?PRIVATE KEY' -- . ':!.github/workflows/ci.yml' ':!scripts/test-security-infra.ps1'; then
+            echo "Ditemukan pola kredensial!"; exit 1
+          fi
+          echo "Tidak ada kredensial di repository."
