@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TemuBarang - Lost &amp; Found Kampus</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">TB</span>
+      <div>
+        <h1>TemuBarang</h1>
+        <p>Papan barang hilang &amp; temuan kampus</p>
+      </div>
+    </div>
+    <div class="infra" id="infra" title="Instance EC2 yang melayani request terakhir">
+      <span class="dot" id="db-dot"></span>
+      <span>Dilayani oleh <strong id="served-by">-</strong> <span id="served-az" class="muted"></span></span>
+      <span class="muted" id="app-version"></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="lb" aria-label="Distribusi load balancer">
+      <span class="muted">10 request terakhir:</span>
+      <span id="lb-chips" class="chips"></span>
+    </section>
+
+    <section class="stats" id="stats">
+      <div class="stat"><span id="st-total">0</span><label>Total laporan</label></div>
+      <div class="stat lost"><span id="st-lost">0</span><label>Barang hilang</label></div>
+      <div class="stat found"><span id="st-found">0</span><label>Barang ditemukan</label></div>
+      <div class="stat claimed"><span id="st-claimed">0</span><label>Sudah diklaim</label></div>
+    </section>
+
+    <section class="filters">
+      <input id="f-q" type="search" placeholder="Cari judul, deskripsi, lokasi..." maxlength="100">
+      <select id="f-type">
+        <option value="">Semua jenis</option>
+        <option value="lost">Hilang</option>
+        <option value="found">Ditemukan</option>
+      </select>
+      <select id="f-status">
+        <option value="">Semua status</option>
+        <option value="open">Terbuka</option>
+        <option value="claimed">Diklaim</option>
+        <option value="closed">Ditutup</option>
+      </select>
+      <button id="btn-refresh" type="button" class="ghost">Muat ulang</button>
+    </section>
+
+    <section id="items" class="grid" aria-live="polite"></section>
+    <p id="empty" class="empty" hidden>Belum ada laporan yang cocok.</p>
+
+    <details class="admin" id="admin">
+      <summary>Panel petugas (butuh API key)</summary>
+      <div class="admin-body">
+        <label class="key">
+          API key
+          <input id="api-key" type="password" autocomplete="off" placeholder="x-api-key dari Secrets Manager">
+        </label>
+        <form id="create-form" autocomplete="off">
+          <h3>Laporan baru</h3>
+          <div class="row">
+            <label>Judul <input name="title" required minlength="3" maxlength="120"></label>
+            <label>Jenis
+              <select name="type">
+                <option value="lost">Hilang</option>
+                <option value="found">Ditemukan</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label>Lokasi <input name="location" required minlength="2" maxlength="120"></label>
+            <label>Tanggal kejadian <input name="occurredOn" type="date"></label>
+          </div>
+          <label>Kontak <input name="contact" required minlength="3" maxlength="120" placeholder="mis. Pos satpam Gedung A / email"></label>
+          <label>Deskripsi <textarea name="description" maxlength="1000" rows="3"></textarea></label>
+          <label>Foto (opsional, JPG/PNG/WEBP maks 2 MB) <input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <button type="submit">Simpan laporan</button>
+        </form>
+      </div>
+    </details>
+  </main>
+
+  <footer>
+    <span>CloudFront &rarr; ALB &rarr; EC2 Auto Scaling &rarr; RDS MySQL &middot; foto di S3 &middot; rahasia di Secrets Manager</span>
+  </footer>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <template id="card-tpl">
+    <article class="card">
+      <div class="photo"><span class="ph">Tidak ada foto</span></div>
+      <div class="body">
+        <div class="badges"><span class="badge type"></span><span class="badge status"></span></div>
+        <h2 class="title"></h2>
+        <p class="desc"></p>
+        <dl>
+          <dt>Lokasi</dt><dd class="loc"></dd>
+          <dt>Tanggal</dt><dd class="date"></dd>
+          <dt>Kontak</dt><dd class="contact"></dd>
+        </dl>
+        <p class="meta muted"></p>
+        <div class="actions"></div>
+      </div>
+    </article>
+  </template>
+  <script src="/app.js"></script>
+</body>
+</html>

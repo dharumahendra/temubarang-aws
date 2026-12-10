@@ -1,0 +1,24 @@
+# dependencies & build
+node_modules/
+dist/
+*.tar.gz
+*.zip
+
+# secrets & local env (JANGAN commit kredensial)
+.env
+.env.*
+*.pem
+credentials
+.aws/
+outputs.json
+.deploy/
+
+# evidence sementara
+docs/evidence/raw/
+tests/e2e/.state.json
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

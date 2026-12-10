@@ -1,0 +1,26 @@
+{
+  "name": "temubarang",
+  "version": "1.0.0",
+  "description": "TemuBarang - REST API Lost & Found kampus (Express + MySQL/RDS + S3) untuk deployment 3-tier di AWS",
+  "main": "src/server.js",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node src/server.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/client-secrets-manager": "^3.1188.0",
+    "@aws-sdk/s3-request-presigner": "^3.1188.0",
+    "express": "^4.22.3",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^9.0.0",
+    "multer": "^2.5.0",
+    "mysql2": "^3.26.5"
+  }
+}
