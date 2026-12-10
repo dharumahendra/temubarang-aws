@@ -17,7 +17,9 @@ param(
   [switch]$NoNat,
   [switch]$MultiAZ,
   [string]$AlarmEmail = '',
-  [switch]$DisableRollback
+  [switch]$DisableRollback,
+  # Opsional: URL paket aplikasi siap pakai (mis. aset GitHub Release). Bila diisi, langkah build + upload S3 dilewati.
+  [string]$ArtifactUrl = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +38,13 @@ Write-Host "==> Memeriksa identitas AWS" -ForegroundColor Cyan
 $account = Invoke-Aws sts get-caller-identity --query Account --output text
 Write-Host "    Account $account, region $Region"
 
+$artifactBucket = ''; $artifactKey = ''
+$sha = (git -C $root rev-parse --short HEAD 2>$null)
+if (-not $sha) { $sha = 'nogit' }
+if ($ArtifactUrl) {
+  $version = "1.0.0-$sha-release"
+  Write-Host "==> Memakai paket aplikasi dari $ArtifactUrl (build dilewati)" -ForegroundColor Cyan
+} else {
 # 1) Bucket artefak (di luar stack agar paket tersedia sebelum EC2 boot)
 $artifactBucket = "$StackName-artifacts-$account-$Region"
 & aws s3api head-bucket --bucket $artifactBucket 2>$null
@@ -52,8 +61,6 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 2) Paket aplikasi: src + public + node_modules produksi -> tar.gz
-$sha = (git -C $root rev-parse --short HEAD 2>$null)
-if (-not $sha) { $sha = 'nogit' }
 $version = "1.0.0-$sha-$(Get-Date -Format 'yyyyMMddHHmmss')"
 $stage = Join-Path ([IO.Path]::GetTempPath()) "temubarang-build-$PID"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -75,6 +82,7 @@ Invoke-Aws s3 cp $tarball "s3://$artifactBucket/$artifactKey" --only-show-errors
 Remove-Item -Recurse -Force $stage
 Write-Host "    Terunggah ke s3://$artifactBucket/$artifactKey ($([math]::Round((Get-Item $tarball).Length/1MB,2)) MB)"
 Remove-Item $tarball
+}
 
 # 3) Prefix list CloudFront (agar ALB hanya menerima trafik dari edge CloudFront)
 $prefixList = ''
@@ -89,6 +97,7 @@ if (-not $NoCloudFront) {
 # 4) Deploy stack
 $params = @(
   "AppVersion=$version",
+  "ArtifactUrl=$ArtifactUrl",
   "ArtifactBucket=$artifactBucket",
   "ArtifactKey=$artifactKey",
   "EnableCloudFront=$(if ($NoCloudFront) { 'false' } else { 'true' })",

@@ -33,7 +33,7 @@ Add-Check 'RDS storage terenkripsi (KMS)' ([bool]$db.StorageEncrypted) "StorageE
 $dbIp = ([Net.Dns]::GetHostAddresses($db.Endpoint.Address) | Select-Object -First 1).IPAddressToString
 Add-Check 'Endpoint RDS ter-resolve ke IP privat VPC' ($dbIp -like '10.20.*') "$($db.Endpoint.Address) -> $dbIp"
 $tcp = Test-Tcp $db.Endpoint.Address 3306
-Add-Check 'Koneksi langsung ke RDS:3306 dari internet (laptop penguji) gagal' ($tcp -ne 'TERHUBUNG') $tcp
+Add-Check 'Koneksi langsung ke RDS:3306 dari luar VPC (mesin penguji) gagal' ($tcp -ne 'TERHUBUNG') $tcp
 $pg = $db.DBParameterGroups[0].DBParameterGroupName
 $tls = Invoke-AwsText rds describe-db-parameters --db-parameter-group-name $pg --source user --query "Parameters[?ParameterName=='require_secure_transport'].ParameterValue"
 Add-Check 'RDS mewajibkan TLS (require_secure_transport=1)' ($tls -eq '1') "parameter group ${pg}: require_secure_transport=$tls"
@@ -120,7 +120,7 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("- Waktu uji: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) (UTC)")
 [void]$sb.AppendLine("- Stack: ``$StackName`` ($Region)")
 [void]$sb.AppendLine("- Hasil: **$pass/$($results.Count) PASS**").AppendLine()
-[void]$sb.AppendLine('Diverifikasi langsung lewat AWS API (AWS CLI) dan uji koneksi dari internet (laptop penguji).').AppendLine()
+[void]$sb.AppendLine('Diverifikasi langsung lewat AWS API (AWS CLI) dan uji koneksi dari mesin penguji di luar VPC aplikasi.').AppendLine()
 [void]$sb.AppendLine('| # | Kontrol | Hasil | Bukti |').AppendLine('|---|---|---|---|')
 $i = 0
 foreach ($r in $results) { $i++; [void]$sb.AppendLine("| $i | $($r.Name) | $(if ($r.Passed) { 'PASS' } else { '**FAIL**' }) | $($r.Evidence -replace '\|', '\|') |") }
