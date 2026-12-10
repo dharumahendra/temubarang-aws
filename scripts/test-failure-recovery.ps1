@@ -37,14 +37,12 @@ function Write-Report($Monitor, [string]$EventsFile, [string]$Out, [string]$Titl
 }
 function Get-HealthyTargets { (Get-TargetHealthMap $o).GetEnumerator() | Where-Object { $_.Value -eq 'healthy' } | ForEach-Object { $_.Key } }
 
-# ---------- Seed persistensi ----------
 if (($Scenarios -contains 'C') -or ($Scenarios -contains 'D') -or ($Scenarios -contains 'E')) {
   Write-Host "`n=== Seed data persistensi ===" -ForegroundColor Cyan
   & node tests/e2e/persistence.mjs seed
   if ($LASTEXITCODE -ne 0) { throw 'seed gagal' }
 }
 
-# ---------- A: terminate EC2 ----------
 if ($Scenarios -contains 'A') {
   Write-Host "`n=== Skenario A: EC2 instance mati mendadak ===" -ForegroundColor Cyan
   $ev = New-EventsFile 'A-ec2'
@@ -67,7 +65,6 @@ if ($Scenarios -contains 'A') {
     "**Skenario:** satu dari dua instance EC2 di-terminate paksa saat aplikasi melayani trafik.\n\n**Harapan:** ALB berhenti mengirim trafik ke instance yang mati, instance lain tetap melayani; Auto Scaling Group mendeteksi kapasitas kurang dan meluncurkan instance pengganti secara otomatis (self-healing).\n\n**Waktu pemulihan kapasitas penuh:** $sec detik sejak instance dimatikan." $extra
 }
 
-# ---------- B: proses crash ----------
 if ($Scenarios -contains 'B') {
   Write-Host "`n=== Skenario B: proses aplikasi crash ===" -ForegroundColor Cyan
   $ev = New-EventsFile 'B-process'
@@ -97,7 +94,6 @@ if ($Scenarios -contains 'B') {
     "**Skenario:** proses Node.js di salah satu instance dimatikan paksa (SIGKILL) untuk mensimulasikan crash aplikasi.\n\n**Harapan:** unit systemd (Restart=always, RestartSec=3) menyalakan ulang proses dalam hitungan detik tanpa campur tangan manusia; NRestarts bertambah." $extra
 }
 
-# ---------- C: ganti semua instance ----------
 if ($Scenarios -contains 'C') {
   Write-Host "`n=== Skenario C: semua instance EC2 diganti (instance refresh) ===" -ForegroundColor Cyan
   $ev = New-EventsFile 'C-refresh'
@@ -146,7 +142,6 @@ if ($Scenarios -contains 'C') {
   & node tests/e2e/persistence.mjs verify 'setelah SEMUA instance EC2 diganti' '02-persistence-2-after-instance-refresh.md'
 }
 
-# ---------- D: RDS reboot ----------
 if ($Scenarios -contains 'D') {
   Write-Host "`n=== Skenario D: database down (RDS reboot) ===" -ForegroundColor Cyan
   $ev = New-EventsFile 'D-rds'
@@ -170,7 +165,6 @@ if ($Scenarios -contains 'D') {
   & node tests/e2e/persistence.mjs verify 'setelah RDS reboot' '02-persistence-3-after-rds-reboot.md'
 }
 
-# ---------- E: pemulihan objek S3 ----------
 if ($Scenarios -contains 'E') {
   Write-Host "`n=== Skenario E: foto S3 terhapus -> pulihkan dari versioning ===" -ForegroundColor Cyan
   $state = Get-Content (Join-Path $Root 'tests/e2e/.state.json') -Raw | ConvertFrom-Json

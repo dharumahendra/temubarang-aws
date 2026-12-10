@@ -13,8 +13,8 @@ credentials
 outputs.json
 .deploy/
 
-# evidence sementara
-# raw monitor logs disimpan sebagai bukti
+# output pengujian
+docs/
 tests/e2e/.state.json
 
 # OS/editor

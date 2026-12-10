@@ -6,7 +6,6 @@ const ev = new Evidence('03-security-app.md', 'Bukti Uji Keamanan (Aplikasi & Ed
   'Menguji kontrol keamanan yang terlihat dari sisi klien. Kontrol level infrastruktur ada di `03-security-infra.md`.');
 const ITEM = { title: 'Payung hitam lipat', type: 'found', location: 'Kantin pusat', contact: 'Pos satpam' };
 
-// --- Autentikasi & otorisasi ---
 let r = await http('POST', '/api/items', { body: ITEM });
 ev.check('POST tanpa API key ditolak', r.status === 401, r, r.json?.error);
 r = await http('POST', '/api/items', { body: ITEM, key: 'kunci-palsu-1234567890abcdef' });
@@ -16,7 +15,6 @@ ev.check('DELETE tanpa API key ditolak', r.status === 401, r);
 r = await http('PATCH', '/api/items/1', { body: { status: 'closed' }, key: 'x' });
 ev.check('PATCH dengan API key salah ditolak', r.status === 403, r);
 
-// --- Validasi input / mass assignment ---
 r = await http('POST', '/api/items', { body: { ...ITEM, id: 1, createdBy: 'penyusup', photoKey: '../../etc/passwd' }, key: API_KEY });
 ev.check('Mass assignment (field id/createdBy/photoKey) ditolak', r.status === 400, r, (r.json?.details || []).join('; '));
 r = await http('POST', '/api/items', { body: { title: 'x', type: 'stolen' }, key: API_KEY });
@@ -26,7 +24,6 @@ ev.check('JSON rusak -> 400', r.status === 400, r, r.json?.error);
 r = await http('POST', '/api/items', { body: { ...ITEM, description: 'A'.repeat(50000) }, key: API_KEY });
 ev.check('Body > 10 KB -> 413', r.status === 413, r, r.json?.error);
 
-// --- Injeksi SQL ---
 r = await http('GET', `/api/items/${encodeURIComponent('1 OR 1=1')}`);
 ev.check('SQLi pada path id (1 OR 1=1) -> 400', r.status === 400, r, r.json?.error);
 const sqli = { ...ITEM, title: "Botol'); DROP TABLE items; --", description: "' OR '1'='1" };
@@ -38,7 +35,6 @@ ev.check('Tabel tetap utuh setelah payload DROP TABLE', r.status === 200 && r.js
 r = await http('GET', `/api/items?q=${encodeURIComponent("zzz' OR '1'='1' -- ")}`);
 ev.check("SQLi pada pencarian (q=zzz' OR '1'='1' --) tidak membocorkan data", r.status === 200 && r.json?.total === 0, r, `total=${r.json?.total}`);
 
-// --- XSS ---
 const lt = String.fromCharCode(60);
 const xss = { ...ITEM, title: `${lt}b onmouseover=x()>tebal${lt}/b>`, description: `${lt}img src=x onerror=x()>` };
 r = await http('POST', '/api/items', { body: xss, key: API_KEY });
@@ -48,7 +44,6 @@ r = await http('GET', '/');
 const csp = r.headers['content-security-policy'] || '';
 ev.check("CSP membatasi script hanya dari origin sendiri (script-src 'self')", csp.includes("script-src 'self'") && !csp.includes('unsafe-inline'), r);
 
-// --- Upload file ---
 if (sqliId) {
   const fake = Buffer.from(`${lt}html>${lt}body>bukan gambar, hanya teks${lt}/body>${lt}/html>`);
   r = await http('POST', `/api/items/${sqliId}/photo`, { raw: photoForm(fake, 'palsu.png', 'image/png'), key: API_KEY });
@@ -60,7 +55,6 @@ if (sqliId) {
   ev.check('Upload foto tanpa API key ditolak', r.status === 401, r);
 }
 
-// --- Header keamanan ---
 r = await http('GET', '/api/items?limit=1');
 const h = r.headers || {};
 ev.check('Header keamanan: nosniff, X-Frame-Options, HSTS, tanpa X-Powered-By',
@@ -68,7 +62,6 @@ ev.check('Header keamanan: nosniff, X-Frame-Options, HSTS, tanpa X-Powered-By',
   r, `x-frame-options=${h['x-frame-options']}`);
 ev.check('Respons API tidak di-cache (Cache-Control: no-store)', (h['cache-control'] || '').includes('no-store'), r, h['cache-control']);
 
-// --- HTTPS & bypass ALB ---
 if (BASE_URL.startsWith('https://')) {
   r = await http('GET', BASE_URL.replace('https://', 'http://') + '/health');
   ev.check('HTTP dialihkan ke HTTPS oleh CloudFront', [301, 302, 307, 308].includes(r.status) && (r.headers.location || '').startsWith('https://'), r,
@@ -83,10 +76,8 @@ if (process.env.ALB_DNS) {
     r.status === 0 ? `koneksi gagal: ${r.error}` : r.json?.error);
 }
 
-// --- Bersihkan data uji ---
 for (const id of [sqliId, xssId].filter(Boolean)) await http('DELETE', `/api/items/${id}`, { key: API_KEY });
 
-// --- Rate limiting (terakhir, karena memblokir IP penguji selama 1 menit) ---
 const statuses = [];
 let sample429 = null;
 for (let batch = 0; batch < 10; batch += 1) {

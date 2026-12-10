@@ -126,9 +126,6 @@ Conditions:
   IsMultiAZ: !Equals [!Ref DbMultiAZ, 'true']
 
 Resources:
-  # =====================================================================
-  # Jaringan: 1 VPC, 2 AZ, 3 lapis subnet (public / app / data)
-  # =====================================================================
   Vpc:
     Type: AWS::EC2::VPC
     Properties:
@@ -289,9 +286,6 @@ Resources:
       VpcEndpointType: Gateway
       RouteTableIds: [!Ref AppRouteTable]
 
-  # =====================================================================
-  # Security groups: rantai ALB -> App -> DB (least privilege)
-  # =====================================================================
   AlbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
@@ -353,10 +347,6 @@ Resources:
           Description: Tidak ada egress
       Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-db-sg' }]
 
-  # =====================================================================
-  # Secrets Manager: password DB, API key, dan header rahasia CloudFront->ALB
-  # (dibangkitkan otomatis; tidak pernah ditulis di kode / repo)
-  # =====================================================================
   DbSecret:
     Type: AWS::SecretsManager::Secret
     Condition: UseSecretsManager
@@ -398,9 +388,6 @@ Resources:
         PasswordLength: 48
         ExcludePunctuation: true
 
-  # =====================================================================
-  # Data tier: RDS MySQL 8.4 (terenkripsi, privat, TLS wajib, backup otomatis)
-  # =====================================================================
   DbSubnetGroup:
     Type: AWS::RDS::DBSubnetGroup
     Properties:
@@ -451,9 +438,6 @@ Resources:
       CopyTagsToSnapshot: true
       Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-mysql' }]
 
-  # =====================================================================
-  # S3: foto barang (privat, terenkripsi, versioning untuk pemulihan)
-  # =====================================================================
   PhotoBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Delete
@@ -496,9 +480,6 @@ Resources:
             Condition:
               Bool: { 'aws:SecureTransport': 'false' }
 
-  # =====================================================================
-  # Observability
-  # =====================================================================
   AppLogGroup:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Delete
@@ -519,9 +500,6 @@ Resources:
       Protocol: email
       Endpoint: !Ref AlarmEmail
 
-  # =====================================================================
-  # Compute: Launch Template + Auto Scaling Group (2 AZ, self-healing)
-  # =====================================================================
   LaunchTemplate:
     Type: AWS::EC2::LaunchTemplate
     Properties:
@@ -718,9 +696,6 @@ Resources:
           PredefinedMetricType: ASGAverageCPUUtilization
         TargetValue: 60
 
-  # =====================================================================
-  # Application Load Balancer
-  # =====================================================================
   LoadBalancer:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
@@ -788,9 +763,6 @@ Resources:
         - Type: forward
           TargetGroupArn: !Ref TargetGroup
 
-  # =====================================================================
-  # CloudFront: HTTPS publik (sertifikat default *.cloudfront.net), tanpa cache untuk API
-  # =====================================================================
   Distribution:
     Type: AWS::CloudFront::Distribution
     Condition: UseCloudFront
@@ -824,9 +796,6 @@ Resources:
           CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
 
-  # =====================================================================
-  # Alarm & dashboard CloudWatch
-  # =====================================================================
   UnhealthyHostsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:

@@ -20,11 +20,10 @@ const outPdf = resolve(args.out || join(root, 'report.pdf'));
 const read = (p) => readFileSync(join(root, p), 'utf8');
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-// README tanpa blok mermaid (diagram PNG sudah ada) dan tanpa daftar isi
-let readme = read('README.md')
+// README tanpa blok mermaid (tidak dirender di PDF) dan tanpa daftar isi
+const readme = read('README.md')
   .replace(/```mermaid[\s\S]*?```/g, 'Pengguna → CloudFront (HTTPS) → ALB (hanya dari CloudFront + header rahasia) → EC2 Auto Scaling di 2 AZ (subnet privat) → RDS MySQL (TLS) dan S3 (foto, via VPC endpoint); EC2 mengambil rahasia dari Secrets Manager / SSM Parameter Store (SecureString) dan mengirim log ke CloudWatch.')
   .replace(/## Daftar isi[\s\S]*?---/, '')
-  .replace(/_<!-- VIDEO_URL -->[^_]*_/, `[${videoUrl}](${videoUrl})`)
   .replace(/^# .*$/m, '');
 
 // Bukti: ringkasan + timeline (log request/response lengkap ada di repository)
@@ -49,8 +48,7 @@ if (existsSync(shotDir)) {
   }
 }
 
-const archImg = pathToFileURL(join(root, 'docs', 'img', 'architecture.png')).href;
-const readmeHtml = marked.parse(readme).replace('src="docs/img/architecture.png"', `src="${archImg}"`);
+const readmeHtml = marked.parse(readme);
 const today = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 
 const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>535960_Dharu Bintang Mahendratama_CC</title>

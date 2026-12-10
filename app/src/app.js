@@ -98,7 +98,6 @@ function createApp({ config, repo, storage, apiKey, meta, state, logger = consol
     next();
   });
 
-  // ---------- Health checks ----------
   // Liveness: TIDAK bergantung pada DB. Dipakai ALB/ASG supaya DB down tidak membuat
   // semua instance dianggap rusak lalu diganti massal (cascading failure).
   app.get('/health', (req, res) => {
@@ -120,7 +119,6 @@ function createApp({ config, repo, storage, apiKey, meta, state, logger = consol
     }
   }));
 
-  // ---------- API ----------
   const api = express.Router();
   const jsonError = (message) => ({ error: message });
 
@@ -223,7 +221,6 @@ function createApp({ config, repo, storage, apiKey, meta, state, logger = consol
     res.status(204).end();
   }));
 
-  // ---------- Foto (S3) ----------
   const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: config.photoMaxBytes, files: 1, fields: 5, parts: 6 },
@@ -262,11 +259,9 @@ function createApp({ config, repo, storage, apiKey, meta, state, logger = consol
 
   app.use('/api', api);
 
-  // ---------- Frontend statis ----------
   app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: '5m' }));
   app.use((req, res) => res.status(404).json(jsonError('tidak ditemukan')));
 
-  // ---------- Error handler terpusat ----------
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
     let status = 500;

@@ -7,7 +7,7 @@
 | **Mata kuliah** | Cloud Computing (Tugas Akhir, individu) |
 | **Platform** | AWS Academy (Cloud Foundations Sandbox untuk bukti; template juga mendukung Learner Lab), region `us-east-1` |
 | **URL aplikasi (saat pengujian)** | https://d3b03vz2t1i0qe.cloudfront.net (resource dihapus setelah rekaman video) |
-| **Video demo** | _<!-- VIDEO_URL -->(tautan video ditambahkan setelah rekaman)_ |
+| **Video demo** | https://drive.google.com/file/d/10bvgdGZa4MNXDwS3IkGimJUtbsj88fDw/view?usp=sharing |
 
 TemuBarang adalah web dan REST API untuk melaporkan barang **hilang** dan **ditemukan** di kampus, lengkap dengan foto.
 Aplikasi di-deploy ke AWS dengan arsitektur tiga lapis (edge/web → aplikasi → data) yang tersebar di dua
@@ -51,10 +51,7 @@ foto tidak bisa diakses sembarangan, rahasia tidak tersimpan di kode, dan biaya 
 
 ## 2. Arsitektur as-built
 
-![Arsitektur as-built TemuBarang](docs/img/architecture.png)
-
-> Sumber diagram: [`docs/img/architecture.svg`](docs/img/architecture.svg). Semua resource di diagram dibuat oleh
-> [`infra/cloudformation.yaml`](infra/cloudformation.yaml).
+Semua resource di bawah dibuat oleh [`infra/cloudformation.yaml`](infra/cloudformation.yaml).
 
 **Alur request.**
 
@@ -176,13 +173,11 @@ app/                      Aplikasi Node.js 22 + Express
 infra/cloudformation.yaml Seluruh infrastruktur AWS (IaC)
 scripts/deploy.ps1        Build paket → upload S3 → deploy/update stack
 scripts/cleanup.ps1       Hapus semua resource + verifikasi
-scripts/run-all-tests.ps1 Jalankan seluruh pengujian → docs/evidence/
+scripts/run-all-tests.ps1 Jalankan seluruh pengujian, hasil ditulis ke docs/evidence/ (tidak di-commit)
 scripts/demo-api.ps1      Demo API langkah demi langkah untuk video (tanpa UI)
 scripts/test-*.ps1        Uji keamanan infrastruktur & kegagalan/pemulihan
 tests/e2e/                Uji end-to-end (fungsional, keamanan, persistensi, monitor ketersediaan)
-docs/evidence/            Bukti pengujian (log request/response, timeline failover)
-docs/img/                 Diagram arsitektur (SVG/PNG) & screenshot
-docs/VIDEO_SCRIPT.md      Naskah video demo (API + AWS Console)
+tools/report/             Pembuat laporan PDF dari README + hasil pengujian
 .github/workflows/ci.yml  CI: unit test, cfn-lint, pemindaian kredensial
 ```
 
@@ -242,8 +237,7 @@ menyalin kredensial ke mana pun:
 2. [`scripts/deployer-userdata.sh`](scripts/deployer-userdata.sh) memasang git, Node.js 22, dan PowerShell 7, meng-clone
    repo, lalu menjalankan [`scripts/sandbox-run.sh`](scripts/sandbox-run.sh):
    `deploy.ps1 -ArtifactUrl <aset GitHub Release v1.1.0> -SsmSecrets`, kemudian `run-all-tests.ps1`.
-3. Progres (`status.txt`), log, dan bundel bukti diunggah ke bucket privat `temubarang-evidence-<akun>` lalu disalin
-   ke `docs/evidence/`. Perintah lanjutan (mis. `MODE=cleanup`) dikirim lewat **SSM Run Command**.
+3. Progres (`status.txt`), log, dan bundel bukti diunggah ke bucket privat `temubarang-evidence-<akun>`. Perintah lanjutan (mis. `MODE=cleanup`) dikirim lewat **SSM Run Command**.
 
 `-ArtifactUrl` membuat EC2 mengunduh paket aplikasi dari GitHub Release (lewat NAT), bukan dari bucket artefak S3.
 `-SsmSecrets` (parameter template `SecretStore=ssm`) membangkitkan password DB dan API key dengan RNG kriptografis,
@@ -270,29 +264,29 @@ ASG (`MinInstancesInService = 2`, satu per satu, menunggu `cfn-signal` dari inst
 
 ## 8. Pengujian & bukti
 
-Semua bukti berada di [`docs/evidence/`](docs/evidence/) dan dihasilkan otomatis oleh `scripts/run-all-tests.ps1`
+Bukti dihasilkan otomatis oleh `scripts/run-all-tests.ps1`
 terhadap deployment nyata. API key disamarkan (`****xxxx`) dan tanda tangan presigned URL disembunyikan di semua log.
 
 <!-- EVIDENCE_SUMMARY_START -->
 Ringkasan hasil pengujian terhadap deployment nyata (10 Desember 2026, stack `temubarang`, us-east-1):
 
-| Berkas | Isi | Hasil |
+| Uji | Isi | Hasil |
 |---|---|---|
-| [`00-unit-tests.md`](docs/evidence/00-unit-tests.md) | Unit/API test (`node --test`) | **17/17 PASS** |
-| [`01-functional.md`](docs/evidence/01-functional.md) | Uji fungsional seluruh endpoint lewat CloudFront + distribusi load balancer | **17/17 PASS**; 30 request terbagi ke 2 instance (16/14) |
-| [`02-persistence-1-seed.md`](docs/evidence/02-persistence-1-seed.md) | Data penanda (3 laporan + foto) | **7/7 PASS** |
-| [`02-persistence-2-after-instance-refresh.md`](docs/evidence/02-persistence-2-after-instance-refresh.md) | Data & foto setelah **semua** EC2 diganti | **7/7 PASS**, sha256 foto identik |
-| [`02-persistence-3-after-rds-reboot.md`](docs/evidence/02-persistence-3-after-rds-reboot.md) | Data & foto setelah RDS reboot | **7/7 PASS** |
-| [`03-security-app.md`](docs/evidence/03-security-app.md) | Auth, validasi, SQLi, XSS, upload palsu, header, HTTPS, bypass ALB, rate limit | **23/23 PASS** |
-| [`03-security-infra.md`](docs/evidence/03-security-infra.md) | RDS privat & terenkripsi, SG berantai, IMDSv2, EBS, S3, SSM SecureString, CloudFront/ALB | **25/25 PASS** |
-| [`04-failure-A-ec2-terminate.md`](docs/evidence/04-failure-A-ec2-terminate.md) | 1 dari 2 EC2 di-terminate paksa → failover ALB + self-healing ASG | Ketersediaan **96,5%**, maks. 2 error beruntun, kapasitas pulih **106 dtk** |
-| [`04-failure-B-process-crash.md`](docs/evidence/04-failure-B-process-crash.md) | Proses Node.js di-`kill -9` → systemd restart | Ketersediaan **97,1%**, NRestarts 0→1 dalam ±3 dtk |
-| [`04-failure-C-instance-refresh.md`](docs/evidence/04-failure-C-instance-refresh.md) | Semua instance diganti bergilir | Ketersediaan **96,0%**, data utuh |
-| [`04-failure-D-rds-reboot.md`](docs/evidence/04-failure-D-rds-reboot.md) | Database down → 503 terkendali, pulih otomatis | 21 respons 503 (±11 dtk), liveness 185/185, tanpa penggantian instance |
-| [`04-failure-E-s3-versioning.md`](docs/evidence/04-failure-E-s3-versioning.md) | Foto terhapus → dipulihkan dari S3 versioning | 200 → 404 → **200** (sha256 sama) |
-| [`05-deployment-log.md`](docs/evidence/05-deployment-log.md) | Riwayat deploy, izin sandbox yang ditolak, dan perbaikannya | CREATE_COMPLETE (48 resource) |
+| `00-unit-tests` | Unit/API test (`node --test`) | **17/17 PASS** |
+| `01-functional` | Uji fungsional seluruh endpoint lewat CloudFront + distribusi load balancer | **17/17 PASS**; 30 request terbagi ke 2 instance (16/14) |
+| `02-persistence-1-seed` | Data penanda (3 laporan + foto) | **7/7 PASS** |
+| `02-persistence-2-after-instance-refresh` | Data & foto setelah **semua** EC2 diganti | **7/7 PASS**, sha256 foto identik |
+| `02-persistence-3-after-rds-reboot` | Data & foto setelah RDS reboot | **7/7 PASS** |
+| `03-security-app` | Auth, validasi, SQLi, XSS, upload palsu, header, HTTPS, bypass ALB, rate limit | **23/23 PASS** |
+| `03-security-infra` | RDS privat & terenkripsi, SG berantai, IMDSv2, EBS, S3, SSM SecureString, CloudFront/ALB | **25/25 PASS** |
+| `04-failure-A-ec2-terminate` | 1 dari 2 EC2 di-terminate paksa → failover ALB + self-healing ASG | Ketersediaan **96,5%**, maks. 2 error beruntun, kapasitas pulih **106 dtk** |
+| `04-failure-B-process-crash` | Proses Node.js di-`kill -9` → systemd restart | Ketersediaan **97,1%**, NRestarts 0→1 dalam ±3 dtk |
+| `04-failure-C-instance-refresh` | Semua instance diganti bergilir | Ketersediaan **96,0%**, data utuh |
+| `04-failure-D-rds-reboot` | Database down → 503 terkendali, pulih otomatis | 21 respons 503 (±11 dtk), liveness 185/185, tanpa penggantian instance |
+| `04-failure-E-s3-versioning` | Foto terhapus → dipulihkan dari S3 versioning | 200 → 404 → **200** (sha256 sama) |
+| `05-deployment-log` | Riwayat deploy, izin sandbox yang ditolak, dan perbaikannya | CREATE_COMPLETE (48 resource) |
 
-Screenshot AWS Console & aplikasi: [`docs/img/screenshots/`](docs/img/screenshots/).<!-- EVIDENCE_SUMMARY_END -->
+Log request/response lengkap dan screenshot AWS Console dilampirkan pada laporan PDF pengumpulan.<!-- EVIDENCE_SUMMARY_END -->
 
 ---
 

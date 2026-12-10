@@ -26,7 +26,6 @@ function Test-Tcp([string]$HostName, [int]$Port, [int]$TimeoutMs = 5000) {
   } catch { return "GAGAL: $($_.Exception.InnerException.Message)" } finally { $c.Dispose() }
 }
 
-# ---------- RDS ----------
 $db = (Invoke-AwsJson rds describe-db-instances --db-instance-identifier $o.DbInstanceId).DBInstances[0]
 Add-Check 'RDS tidak dapat diakses publik (PubliclyAccessible=false)' (-not $db.PubliclyAccessible) "PubliclyAccessible=$($db.PubliclyAccessible)"
 Add-Check 'RDS storage terenkripsi (KMS)' ([bool]$db.StorageEncrypted) "StorageEncrypted=$($db.StorageEncrypted), KmsKeyId=...$($db.KmsKeyId.Substring($db.KmsKeyId.Length-12))"
@@ -48,7 +47,6 @@ if ($pg -like 'default.*') {
 Add-Check 'Backup otomatis RDS aktif (point-in-time recovery)' ($db.BackupRetentionPeriod -ge 1) "BackupRetentionPeriod=$($db.BackupRetentionPeriod) hari, LatestRestorableTime=$($db.LatestRestorableTime)"
 Add-Detail 'RDS (describe-db-instances, ringkas)' (($db | Select-Object DBInstanceIdentifier, Engine, EngineVersion, DBInstanceClass, MultiAZ, PubliclyAccessible, StorageEncrypted, BackupRetentionPeriod, @{n = 'Subnets'; e = { ($_.DBSubnetGroup.Subnets.SubnetIdentifier) -join ',' } }, @{n = 'SecurityGroups'; e = { ($_.VpcSecurityGroups.VpcSecurityGroupId) -join ',' } } | Format-List | Out-String))
 
-# ---------- EC2 ----------
 $asg = (Invoke-AwsJson autoscaling describe-auto-scaling-groups --auto-scaling-group-names $o.AutoScalingGroupName).AutoScalingGroups[0]
 $ids = @($asg.Instances.InstanceId)
 $inst = (Invoke-AwsJson ec2 describe-instances --instance-ids $ids).Reservations.Instances
@@ -61,7 +59,6 @@ Add-Check 'Volume EBS root terenkripsi' (-not ($vols | Where-Object { -not $_.En
 $profiles = ($inst | ForEach-Object { $_.IamInstanceProfile.Arn.Split('/')[-1] } | Select-Object -Unique) -join ','
 Add-Check 'EC2 memakai IAM instance profile (tanpa access key di server)' ($profiles -eq 'LabInstanceProfile') "InstanceProfile=$profiles"
 
-# ---------- Security group ----------
 $sgs = (Invoke-AwsJson ec2 describe-security-groups --group-ids $o.AlbSecurityGroupId $o.AppSecurityGroupId $o.DbSecurityGroupId).SecurityGroups
 $sgText = foreach ($g in $sgs) {
   foreach ($p in $g.IpPermissions) {
@@ -78,7 +75,6 @@ Add-Check 'SG App: port 3000 hanya dari SG ALB, tanpa SSH/22' (($appSg.IpPermiss
 Add-Check 'SG DB: port 3306 hanya dari SG App' (($dbSg.IpPermissions.Count -eq 1) -and ($dbSg.IpPermissions[0].UserIdGroupPairs.GroupId -eq $o.AppSecurityGroupId)) "sumber: $($dbSg.IpPermissions.UserIdGroupPairs.GroupId -join ',')"
 Add-Detail 'Aturan inbound security group' $sgText
 
-# ---------- S3 ----------
 $bucket = $o.PhotoBucketName
 $pab = (Invoke-AwsJson s3api get-public-access-block --bucket $bucket).PublicAccessBlockConfiguration
 $allBlocked = $pab.BlockPublicAcls -and $pab.IgnorePublicAcls -and $pab.BlockPublicPolicy -and $pab.RestrictPublicBuckets
@@ -96,7 +92,6 @@ if ($key -and $key -ne 'None') {
   Add-Check 'Objek foto tidak bisa diunduh anonim tanpa presigned URL' ($code -eq 403) "GET https://$bucket.s3.amazonaws.com/$key -> HTTP $code"
 }
 
-# ---------- Secrets ----------
 if ($o.DbSecretArn) {
   foreach ($arn in @($o.DbSecretArn, $o.ApiKeySecretArn)) {
     $s = Invoke-AwsJson secretsmanager describe-secret --secret-id $arn
@@ -118,7 +113,6 @@ $hits = & git grep -nIE $pattern -- . ':!scripts/test-security-infra.ps1' ':!.gi
 Pop-Location
 Add-Check 'Tidak ada kredensial AWS / private key di repository (git grep)' (-not $hits) $(if ($hits) { "temuan: $($hits.Count)" } else { 'pola AKIA/ASIA/aws_secret_access_key/aws_session_token/private key: 0 temuan (dikecualikan: file yang memuat regex pemindai itu sendiri)' })
 
-# ---------- CloudFront & ALB ----------
 if ($o.CloudFrontDistributionId) {
   $dist = (Invoke-AwsJson cloudfront get-distribution-config --id $o.CloudFrontDistributionId).DistributionConfig
   $vpp = $dist.DefaultCacheBehavior.ViewerProtocolPolicy
@@ -132,7 +126,6 @@ if ($o.CloudFrontDistributionId) {
   Add-Check 'Listener ALB: default action 403, hanya rule dengan header rahasia yang diteruskan' (($def.Actions[0].Type -eq 'fixed-response') -and ($def.Actions[0].FixedResponseConfig.StatusCode -eq '403')) "default=$($def.Actions[0].Type)/$($def.Actions[0].FixedResponseConfig.StatusCode); rule prioritas 1 = http-header X-Origin-Verify -> forward"
 }
 
-# ---------- Tulis bukti ----------
 $pass = @($results | Where-Object Passed).Count
 $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine('# Bukti Uji Keamanan (Infrastruktur)').AppendLine()
