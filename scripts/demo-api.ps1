@@ -31,6 +31,7 @@ $BaseUrl = $BaseUrl.TrimEnd('/')
 $work = Join-Path ([IO.Path]::GetTempPath()) ("tb-demo-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $script:ok = 0; $script:bad = 0
+$curlBin = if ($env:OS -eq 'Windows_NT') { 'curl.exe' } else { 'curl' }
 
 # ---------- API key (tidak pernah ditampilkan) ----------
 $apiKey = if ($ReadOnly) { 'tidak-dipakai' } else { $env:TB_API_KEY }
@@ -81,7 +82,7 @@ function Invoke-Api {
 
   $cargs += $target
   $ErrorActionPreference = 'Continue'
-  $out = & curl.exe @cargs
+  $out = & $curlBin @cargs
   $exit = $LASTEXITCODE
   $res = [ordered]@{ Status = 0; Ms = 0; Headers = @{}; Text = ''; Json = $null; Error = $null }
   if ($exit -ne 0) {
@@ -130,6 +131,11 @@ function Hide-Sig([string]$u) {
 }
 
 # ---------- foto contoh ----------
+$demoPng = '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'
+if (-not $Photo -and -not ($env:OS -eq 'Windows_NT')) {
+  $Photo = Join-Path $work 'botol-minum.png'
+  [IO.File]::WriteAllBytes($Photo, [Convert]::FromBase64String($demoPng))
+}
 if (-not $Photo) {
   Add-Type -AssemblyName System.Drawing
   $Photo = Join-Path $work 'botol-minum.png'
