@@ -9,7 +9,7 @@ Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label: { default: Aplikasi }
-        Parameters: [AppVersion, ArtifactBucket, ArtifactKey]
+        Parameters: [AppVersion, ArtifactUrl, ArtifactBucket, ArtifactKey]
       - Label: { default: Compute }
         Parameters: [LatestAmiId, InstanceType, InstanceProfileName, MinSize, MaxSize, DesiredCapacity]
       - Label: { default: Database }
@@ -24,11 +24,17 @@ Parameters:
     Type: String
     Default: 1.0.0
     Description: Versi aplikasi (ditampilkan di /health dan dipakai untuk memicu rolling update).
+  ArtifactUrl:
+    Type: String
+    Default: ''
+    Description: (Alternatif S3) URL HTTPS paket aplikasi .tar.gz, mis. aset GitHub Release. Diutamakan bila diisi.
   ArtifactBucket:
     Type: String
+    Default: ''
     Description: Bucket S3 yang berisi paket aplikasi (dibuat oleh scripts/deploy.ps1).
   ArtifactKey:
     Type: String
+    Default: ''
     Description: Key objek paket aplikasi (.tar.gz) di ArtifactBucket.
   LatestAmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
@@ -541,10 +547,14 @@ Resources:
               if [ -z "$NODE_BIN" ]; then dnf -y install nodejs && NODE_BIN=/usr/bin/node; fi
               "$NODE_BIN" --version || fail "node tidak terpasang"
 
-              # 2) Ambil paket aplikasi dari S3 (lewat VPC gateway endpoint, kredensial dari instance profile)
+              # 2) Ambil paket aplikasi: dari URL rilis (GitHub Release) atau S3 (lewat VPC gateway endpoint)
               id temubarang || useradd --system --home-dir /opt/temubarang --shell /sbin/nologin temubarang
               mkdir -p /opt/temubarang /var/log/temubarang
-              aws s3 cp "s3://${ArtifactBucket}/${ArtifactKey}" /tmp/app.tar.gz --region "$REGION" || fail "download artefak"
+              if [ -n "${ArtifactUrl}" ]; then
+                curl -fsSL --retry 5 "${ArtifactUrl}" -o /tmp/app.tar.gz || fail "download artefak (URL)"
+              else
+                aws s3 cp "s3://${ArtifactBucket}/${ArtifactKey}" /tmp/app.tar.gz --region "$REGION" || fail "download artefak (S3)"
+              fi
               tar -xzf /tmp/app.tar.gz -C /opt/temubarang || fail "ekstrak artefak"
               chown -R root:root /opt/temubarang
               chmod -R u=rwX,go=rX /opt/temubarang

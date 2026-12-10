@@ -67,7 +67,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'npm ci gagal' }
 } finally { Pop-Location }
 $tarball = Join-Path ([IO.Path]::GetTempPath()) "app-$version.tar.gz"
-& tar -czf $tarball -C $stage .
+$tarExe = if ($IsWindows -or $env:OS -eq 'Windows_NT') { "$env:WINDIR\System32\tar.exe" } else { 'tar' }
+& $tarExe -czf $tarball -C $stage .
 if ($LASTEXITCODE -ne 0) { throw 'tar gagal' }
 $artifactKey = "releases/app-$version.tar.gz"
 Invoke-Aws s3 cp $tarball "s3://$artifactBucket/$artifactKey" --only-show-errors | Out-Null
