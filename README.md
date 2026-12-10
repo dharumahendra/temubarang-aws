@@ -5,7 +5,8 @@
 | **Nama** | Dharu Bintang Mahendratama |
 | **NIU** | 535960 |
 | **Mata kuliah** | Cloud Computing (Tugas Akhir, individu) |
-| **Platform** | AWS Academy Learner Lab, region `us-east-1` |
+| **Platform** | AWS Academy (Cloud Foundations Sandbox untuk bukti; template juga mendukung Learner Lab), region `us-east-1` |
+| **URL aplikasi (saat pengujian)** | https://d3b03vz2t1i0qe.cloudfront.net (resource dihapus setelah rekaman video) |
 | **Video demo** | _<!-- VIDEO_URL -->(tautan video ditambahkan setelah rekaman)_ |
 
 TemuBarang adalah web dan REST API untuk melaporkan barang **hilang** dan **ditemukan** di kampus, lengkap dengan foto.
@@ -272,19 +273,25 @@ Semua bukti berada di [`docs/evidence/`](docs/evidence/) dan dihasilkan otomatis
 terhadap deployment nyata. API key disamarkan (`****xxxx`) dan tanda tangan presigned URL disembunyikan di semua log.
 
 <!-- EVIDENCE_SUMMARY_START -->
-| Berkas | Isi |
-|---|---|
-| `00-unit-tests.md` | Unit/API test lokal (`node --test`) |
-| `01-functional.md` | Uji fungsional seluruh endpoint + distribusi load balancer |
-| `02-persistence-*.md` | Persistensi data & foto setelah semua EC2 diganti dan setelah RDS reboot |
-| `03-security-app.md` | Keamanan aplikasi/edge: auth, validasi, SQLi, XSS, upload, header, HTTPS, bypass ALB, rate limit |
-| `03-security-infra.md` | Keamanan infrastruktur: RDS privat & terenkripsi, SG, IMDSv2, S3, Secrets Manager, CloudFront |
-| `04-failure-A-ec2-terminate.md` | Instance EC2 di-terminate → ALB failover + ASG self-healing |
-| `04-failure-B-process-crash.md` | Proses Node.js di-kill -9 → systemd restart |
-| `04-failure-C-instance-refresh.md` | Semua instance diganti (rolling) tanpa kehilangan data |
-| `04-failure-D-rds-reboot.md` | Database down → 503 terkendali, pulih otomatis |
-| `04-failure-E-s3-versioning.md` | Foto terhapus → dipulihkan dari S3 versioning |
-<!-- EVIDENCE_SUMMARY_END -->
+Ringkasan hasil pengujian terhadap deployment nyata (10 Desember 2026, stack `temubarang`, us-east-1):
+
+| Berkas | Isi | Hasil |
+|---|---|---|
+| [`00-unit-tests.md`](docs/evidence/00-unit-tests.md) | Unit/API test (`node --test`) | **17/17 PASS** |
+| [`01-functional.md`](docs/evidence/01-functional.md) | Uji fungsional seluruh endpoint lewat CloudFront + distribusi load balancer | **17/17 PASS**; 30 request terbagi ke 2 instance (16/14) |
+| [`02-persistence-1-seed.md`](docs/evidence/02-persistence-1-seed.md) | Data penanda (3 laporan + foto) | **7/7 PASS** |
+| [`02-persistence-2-after-instance-refresh.md`](docs/evidence/02-persistence-2-after-instance-refresh.md) | Data & foto setelah **semua** EC2 diganti | **7/7 PASS**, sha256 foto identik |
+| [`02-persistence-3-after-rds-reboot.md`](docs/evidence/02-persistence-3-after-rds-reboot.md) | Data & foto setelah RDS reboot | **7/7 PASS** |
+| [`03-security-app.md`](docs/evidence/03-security-app.md) | Auth, validasi, SQLi, XSS, upload palsu, header, HTTPS, bypass ALB, rate limit | **23/23 PASS** |
+| [`03-security-infra.md`](docs/evidence/03-security-infra.md) | RDS privat & terenkripsi, SG berantai, IMDSv2, EBS, S3, SSM SecureString, CloudFront/ALB | **25/25 PASS** |
+| [`04-failure-A-ec2-terminate.md`](docs/evidence/04-failure-A-ec2-terminate.md) | 1 dari 2 EC2 di-terminate paksa → failover ALB + self-healing ASG | Ketersediaan **96,5%**, maks. 2 error beruntun, kapasitas pulih **106 dtk** |
+| [`04-failure-B-process-crash.md`](docs/evidence/04-failure-B-process-crash.md) | Proses Node.js di-`kill -9` → systemd restart | Ketersediaan **97,1%**, NRestarts 0→1 dalam ±3 dtk |
+| [`04-failure-C-instance-refresh.md`](docs/evidence/04-failure-C-instance-refresh.md) | Semua instance diganti bergilir | Ketersediaan **96,0%**, data utuh |
+| [`04-failure-D-rds-reboot.md`](docs/evidence/04-failure-D-rds-reboot.md) | Database down → 503 terkendali, pulih otomatis | 21 respons 503 (±11 dtk), liveness 185/185, tanpa penggantian instance |
+| [`04-failure-E-s3-versioning.md`](docs/evidence/04-failure-E-s3-versioning.md) | Foto terhapus → dipulihkan dari S3 versioning | 200 → 404 → **200** (sha256 sama) |
+| [`05-deployment-log.md`](docs/evidence/05-deployment-log.md) | Riwayat deploy, izin sandbox yang ditolak, dan perbaikannya | CREATE_COMPLETE (48 resource) |
+
+Screenshot AWS Console & aplikasi: [`docs/img/screenshots/`](docs/img/screenshots/).<!-- EVIDENCE_SUMMARY_END -->
 
 ---
 

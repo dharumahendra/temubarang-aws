@@ -84,10 +84,10 @@
 3. Pindah ke **Target group**: target lama berstatus *draining*. Di **ASG → Activity**, muncul *Launching a new EC2 instance*.
    > "ALB mengeluarkan instance yang mati, dan Auto Scaling langsung meluncurkan pengganti. Ini *self-healing* tanpa campur tangan saya."
 4. Buka `docs/evidence/` dan tunjukkan sekilas tiga file:
-   - `04-failure-A-ec2-terminate.md`: "Saat diuji dengan monitor tiap setengah detik, ketersediaannya **[isi % dari bukti]**, dan kapasitas pulih dalam **[isi detik]** detik."
+   - `04-failure-A-ec2-terminate.md`: "Saat diuji dengan monitor tiap setengah detik, ketersediaannya **96,5%** (250 dari 259 request sukses, paling banyak 2 error beruntun), dan kapasitas dua instance sehat pulih dalam **106 detik**."
    - `04-failure-D-rds-reboot.md`: "Saat database di-reboot, API membalas 503 dengan header Retry-After, bukan hang. Health check tetap 200 sehingga instance tidak diganti sia-sia, lalu aplikasi pulih otomatis."
    - `02-persistence-*.md`: "Data dan foto tetap utuh setelah **semua** instance EC2 diganti dan setelah RDS reboot. Itu karena aplikasinya *stateless*."
-   - `03-security-*.md`: "Uji keamanan: SQL injection, XSS, file palsu, rate limit 429, akses langsung ke ALB dan RDS diblokir. Totalnya **[isi]** kontrol, semuanya PASS."
+   - `03-security-*.md`: "Uji keamanan: SQL injection, XSS, file palsu, rate limit 429, akses langsung ke ALB dan RDS diblokir. Totalnya **48** kontrol (23 aplikasi + 25 infrastruktur), semuanya PASS."
 
 ### 4:05 – 4:30 · Trade-off & cleanup
 **Layar:** README bagian *Trade-off* dan *Cleanup*.

@@ -22,7 +22,7 @@ const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>':
 
 // README tanpa blok mermaid (diagram PNG sudah ada) dan tanpa daftar isi
 let readme = read('README.md')
-  .replace(/```mermaid[\s\S]*?```/g, 'Pengguna → CloudFront (HTTPS) → ALB (hanya dari CloudFront + header rahasia) → EC2 Auto Scaling di 2 AZ (subnet privat) → RDS MySQL (TLS) dan S3 (foto, via VPC endpoint); EC2 mengambil rahasia dari Secrets Manager dan mengirim log ke CloudWatch.')
+  .replace(/```mermaid[\s\S]*?```/g, 'Pengguna → CloudFront (HTTPS) → ALB (hanya dari CloudFront + header rahasia) → EC2 Auto Scaling di 2 AZ (subnet privat) → RDS MySQL (TLS) dan S3 (foto, via VPC endpoint); EC2 mengambil rahasia dari Secrets Manager / SSM Parameter Store (SecureString) dan mengirim log ke CloudWatch.')
   .replace(/## Daftar isi[\s\S]*?---/, '')
   .replace(/_<!-- VIDEO_URL -->[^_]*_/, `[${videoUrl}](${videoUrl})`)
   .replace(/^# .*$/m, '');
@@ -80,11 +80,11 @@ const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>
 <div class="cover">
   <div class="kicker">TUGAS AKHIR CLOUD COMPUTING · PAKET PENGUMPULAN</div>
   <h1>TemuBarang: Lost &amp; Found Kampus di AWS</h1>
-  <div class="sub">Arsitektur 3-tier high availability: CloudFront · ALB · EC2 Auto Scaling · RDS MySQL · S3 · Secrets Manager · CloudWatch</div>
+  <div class="sub">Arsitektur 3-tier high availability: CloudFront · ALB · EC2 Auto Scaling · RDS MySQL · S3 · SSM Parameter Store / Secrets Manager · CloudWatch</div>
   <table>
     <tr><td>Nama</td><td><b>Dharu Bintang Mahendratama</b></td></tr>
     <tr><td>NIU</td><td><b>535960</b></td></tr>
-    <tr><td>Platform</td><td>AWS Academy Learner Lab (us-east-1)</td></tr>
+    <tr><td>Platform</td><td>AWS Academy Cloud Foundations Sandbox (us-east-1)</td></tr>
     <tr><td>Tanggal</td><td>${today}</td></tr>
   </table>
   <br>
@@ -95,13 +95,13 @@ const html = `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>
   </table>
   <p style="margin-top:30px;color:#64748b;font-size:9pt">Isi dokumen: (1) README + arsitektur as-built, (2) bukti pengujian (fungsional, persistensi,
   keamanan, kegagalan/pemulihan), (3) screenshot AWS Console. Semua kredensial telah dihapus/disamarkan, dan seluruh resource AWS
-  dihapus setelah pengujian (lihat bagian Cleanup).</p>
+  dihapus setelah pengujian dan rekaman video (lihat bagian Cleanup).</p>
 </div>
 <h1>1. README &amp; Arsitektur</h1>
 ${readmeHtml}
 ${shots ? `<h1 class="section-break">2. Screenshot AWS Console &amp; aplikasi</h1>${shots}` : ''}
 <h1 class="section-break">${shots ? '3' : '2'}. Bukti Pengujian</h1>
-<p>Bukti berikut dihasilkan otomatis oleh <code>scripts/run-all-tests.ps1</code> terhadap deployment nyata di AWS Learner Lab.</p>
+<p>Bukti berikut dihasilkan otomatis oleh <code>scripts/run-all-tests.ps1</code> terhadap deployment nyata di AWS Academy Sandbox (dijalankan dari EC2 deployer, lihat <code>05-deployment-log.md</code>).</p>
 ${evidence}
 </body></html>`;
 
