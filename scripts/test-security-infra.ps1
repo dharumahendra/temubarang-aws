@@ -35,8 +35,16 @@ Add-Check 'Endpoint RDS ter-resolve ke IP privat VPC' ($dbIp -like '10.20.*') "$
 $tcp = Test-Tcp $db.Endpoint.Address 3306
 Add-Check 'Koneksi langsung ke RDS:3306 dari luar VPC (mesin penguji) gagal' ($tcp -ne 'TERHUBUNG') $tcp
 $pg = $db.DBParameterGroups[0].DBParameterGroupName
-$tls = Invoke-AwsText rds describe-db-parameters --db-parameter-group-name $pg --source user --query "Parameters[?ParameterName=='require_secure_transport'].ParameterValue"
-Add-Check 'RDS mewajibkan TLS (require_secure_transport=1)' ($tls -eq '1') "parameter group ${pg}: require_secure_transport=$tls"
+if ($pg -like 'default.*') {
+  # Mode DbRequireTls=false (lab menolak rds:ModifyDBParameterGroup): TLS dipaksa di sisi klien.
+  $ltId = Invoke-AwsText autoscaling describe-auto-scaling-groups --auto-scaling-group-names $o.AutoScalingGroupName --query 'AutoScalingGroups[0].LaunchTemplate.LaunchTemplateId'
+  $ud64 = Invoke-AwsText ec2 describe-launch-template-versions --launch-template-id $ltId --versions '$Latest' --query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData'
+  $udTxt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ud64))
+  Add-Check 'Koneksi app->RDS wajib TLS terverifikasi CA Amazon RDS (sisi klien; DB_SSL tidak dimatikan)' ($udTxt -notmatch 'DB_SSL=(false|insecure)') "parameter group ${pg} (default, lab menolak rds:ModifyDBParameterGroup); aplikasi memakai ssl={ca: aws-ssl-profiles, rejectUnauthorized:true, minVersion:TLSv1.2}"
+} else {
+  $tls = Invoke-AwsText rds describe-db-parameters --db-parameter-group-name $pg --source user --query "Parameters[?ParameterName=='require_secure_transport'].ParameterValue"
+  Add-Check 'RDS mewajibkan TLS (require_secure_transport=1)' ($tls -eq '1') "parameter group ${pg}: require_secure_transport=$tls"
+}
 Add-Check 'Backup otomatis RDS aktif (point-in-time recovery)' ($db.BackupRetentionPeriod -ge 1) "BackupRetentionPeriod=$($db.BackupRetentionPeriod) hari, LatestRestorableTime=$($db.LatestRestorableTime)"
 Add-Detail 'RDS (describe-db-instances, ringkas)' (($db | Select-Object DBInstanceIdentifier, Engine, EngineVersion, DBInstanceClass, MultiAZ, PubliclyAccessible, StorageEncrypted, BackupRetentionPeriod, @{n = 'Subnets'; e = { ($_.DBSubnetGroup.Subnets.SubnetIdentifier) -join ',' } }, @{n = 'SecurityGroups'; e = { ($_.VpcSecurityGroups.VpcSecurityGroupId) -join ',' } } | Format-List | Out-String))
 

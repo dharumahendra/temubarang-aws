@@ -22,7 +22,9 @@ param(
   [string]$ArtifactUrl = '',
   # Untuk lab yang tidak mengizinkan Secrets Manager (mis. AWS Academy Sandbox): password DB & API key
   # dibangkitkan di sini (RNG kriptografis) dan disimpan sebagai SSM Parameter Store SecureString (KMS).
-  [switch]$SsmSecrets
+  [switch]$SsmSecrets,
+  # Lab yang menolak rds:ModifyDBParameterGroup: pakai parameter group default (TLS dipaksa di sisi klien).
+  [switch]$NoDbParamGroup
 )
 
 function New-RandomToken([int]$Length) {
@@ -116,6 +118,7 @@ $params = @(
   "CloudFrontPrefixListId=$prefixList"
 )
 if ($AlarmEmail) { $params += "AlarmEmail=$AlarmEmail" }
+if ($NoDbParamGroup) { $params += 'DbRequireTls=false' }
 if ($SsmSecrets) {
   $params += 'SecretStore=ssm'
   foreach ($p in @(@{ Name = "/$StackName/db-password"; Len = 32 }, @{ Name = "/$StackName/api-key"; Len = 40 })) {

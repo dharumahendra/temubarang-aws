@@ -44,7 +44,7 @@ if [ "$MODE" = all ] || [ "$MODE" = deploy ]; then
       status "stack lama terhapus: $(stack_status)";;
   esac
   status "deploy mulai"
-  pwsh -NoProfile -File scripts/deploy.ps1 -ArtifactUrl "$URL" -SsmSecrets > /root/deploy.log 2>&1; rc=$?
+  pwsh -NoProfile -File scripts/deploy.ps1 -ArtifactUrl "$URL" -SsmSecrets -NoDbParamGroup > /root/deploy.log 2>&1; rc=$?
   put /root/deploy.log deploy.log
   status "deploy selesai rc=$rc"
   [ $rc -ne 0 ] && { aws cloudformation describe-stack-events --stack-name temubarang --max-items 40 --output text > /root/events.txt 2>&1; put /root/events.txt stack-events.txt; exit 1; }
