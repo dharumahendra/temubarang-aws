@@ -128,8 +128,8 @@ test('upload foto: validasi magic bytes, ukuran, dan presigned redirect', async 
   assert.match(ok.json.photo.key, /^items\/\d+\/[0-9a-f-]+\.png$/);
   assert.equal(s.storage.objects.size, 1);
 
-  // file PHP yang mengaku image/png ditolak berdasarkan isi
-  assert.equal((await send(Buffer.from('<?php system($_GET[1]); ?>'.padEnd(40)), 'x.png', 'image/png')).status, 415);
+  // file HTML yang mengaku image/png ditolak berdasarkan isi (bukan dari ekstensi / Content-Type)
+  assert.equal((await send(Buffer.from('<html><body>bukan gambar</body></html>'), 'x.png', 'image/png')).status, 415);
   assert.equal((await send(Buffer.alloc(4096, 1), 'big.png', 'image/png')).status, 413);
 
   const photo = await s.call(`/api/items/${item.id}/photo`);

@@ -28,7 +28,9 @@ async function buildRepo(config) {
   if (!config.dbHost || !user || !password) throw new Error('konfigurasi DB tidak lengkap (DB_HOST/DB_SECRET_ARN)');
 
   let ssl;
-  if (config.dbSsl) {
+  if (config.dbSsl === 'insecure') {
+    ssl = { rejectUnauthorized: false }; // hanya untuk MySQL lokal dengan sertifikat self-signed
+  } else if (config.dbSsl !== 'false') {
     // CA bundle resmi Amazon RDS -> koneksi TLS terverifikasi (RDS juga mewajibkan TLS
     // lewat parameter require_secure_transport=1).
     // eslint-disable-next-line global-require

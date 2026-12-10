@@ -14,7 +14,7 @@ outputs.json
 .deploy/
 
 # evidence sementara
-docs/evidence/raw/
+# raw monitor logs disimpan sebagai bukti
 tests/e2e/.state.json
 
 # OS/editor

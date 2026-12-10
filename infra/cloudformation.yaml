@@ -1,0 +1,914 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  TemuBarang - arsitektur 3-tier high-availability di AWS Learner Lab:
+  CloudFront (HTTPS) -> ALB -> EC2 Auto Scaling (2 AZ, subnet privat) -> RDS MySQL (subnet terisolasi),
+  foto di S3, rahasia di Secrets Manager, observability di CloudWatch. Tanpa membuat IAM role
+  (memakai LabInstanceProfile bawaan Learner Lab).
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Aplikasi }
+        Parameters: [AppVersion, ArtifactBucket, ArtifactKey]
+      - Label: { default: Compute }
+        Parameters: [LatestAmiId, InstanceType, InstanceProfileName, MinSize, MaxSize, DesiredCapacity]
+      - Label: { default: Database }
+        Parameters: [DbInstanceClass, DbEngineVersion, DbParameterFamily, DbMultiAZ]
+      - Label: { default: Jaringan & edge }
+        Parameters: [EnableNatGateway, EnableCloudFront, CloudFrontPrefixListId]
+      - Label: { default: Monitoring }
+        Parameters: [AlarmEmail]
+
+Parameters:
+  AppVersion:
+    Type: String
+    Default: 1.0.0
+    Description: Versi aplikasi (ditampilkan di /health dan dipakai untuk memicu rolling update).
+  ArtifactBucket:
+    Type: String
+    Description: Bucket S3 yang berisi paket aplikasi (dibuat oleh scripts/deploy.ps1).
+  ArtifactKey:
+    Type: String
+    Description: Key objek paket aplikasi (.tar.gz) di ArtifactBucket.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small, t2.micro]
+  InstanceProfileName:
+    Type: String
+    Default: LabInstanceProfile
+    Description: Instance profile bawaan Learner Lab (Learner Lab tidak mengizinkan membuat IAM role baru).
+  MinSize:
+    Type: Number
+    Default: 2
+  MaxSize:
+    Type: Number
+    Default: 4
+  DesiredCapacity:
+    Type: Number
+    Default: 2
+  DbInstanceClass:
+    Type: String
+    Default: db.t3.micro
+    AllowedValues: [db.t3.micro, db.t3.small, db.t4g.micro]
+  DbEngineVersion:
+    Type: String
+    Default: '8.4'
+  DbParameterFamily:
+    Type: String
+    Default: mysql8.4
+  DbMultiAZ:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Multi-AZ RDS (standby sinkron). Default false untuk menghemat budget Learner Lab.
+  EnableNatGateway:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: true = EC2 di subnet privat + NAT Gateway. false = EC2 diberi IP publik (lebih murah, inbound tetap hanya dari ALB).
+  EnableCloudFront:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: true = akses publik lewat CloudFront (HTTPS) dan ALB menolak akses langsung.
+  CloudFrontPrefixListId:
+    Type: String
+    Default: ''
+    Description: ID managed prefix list com.amazonaws.global.cloudfront.origin-facing (diisi otomatis oleh deploy.ps1).
+  AlarmEmail:
+    Type: String
+    Default: ''
+    Description: (Opsional) email penerima notifikasi alarm CloudWatch via SNS.
+
+Conditions:
+  UseNat: !Equals [!Ref EnableNatGateway, 'true']
+  NoNat: !Not [!Condition UseNat]
+  UseCloudFront: !Equals [!Ref EnableCloudFront, 'true']
+  RestrictAlbToCloudFront: !And
+    - !Condition UseCloudFront
+    - !Not [!Equals [!Ref CloudFrontPrefixListId, '']]
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
+  IsMultiAZ: !Equals [!Ref DbMultiAZ, 'true']
+
+Resources:
+  # =====================================================================
+  # Jaringan: 1 VPC, 2 AZ, 3 lapis subnet (public / app / data)
+  # =====================================================================
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-vpc' }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-igw' }]
+
+  IgwAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: 10.20.0.0/24
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-public-a' }, { Key: Tier, Value: public }]
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: 10.20.1.0/24
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-public-b' }, { Key: Tier, Value: public }]
+
+  AppSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: 10.20.10.0/24
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-app-a' }, { Key: Tier, Value: app }]
+
+  AppSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: 10.20.11.0/24
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-app-b' }, { Key: Tier, Value: app }]
+
+  DataSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: 10.20.20.0/24
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-data-a' }, { Key: Tier, Value: data }]
+
+  DataSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: 10.20.21.0/24
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-data-b' }, { Key: Tier, Value: data }]
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-public-rt' }]
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnetA, RouteTableId: !Ref PublicRouteTable }
+
+  PublicSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnetB, RouteTableId: !Ref PublicRouteTable }
+
+  NatEip:
+    Type: AWS::EC2::EIP
+    Condition: UseNat
+    DependsOn: IgwAttachment
+    Properties:
+      Domain: vpc
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-nat-eip' }]
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Condition: UseNat
+    Properties:
+      AllocationId: !GetAtt NatEip.AllocationId
+      SubnetId: !Ref PublicSubnetA
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-nat' }]
+
+  AppRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-app-rt' }]
+
+  AppDefaultRouteNat:
+    Type: AWS::EC2::Route
+    Condition: UseNat
+    Properties:
+      RouteTableId: !Ref AppRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  AppDefaultRouteIgw:
+    Type: AWS::EC2::Route
+    Condition: NoNat
+    DependsOn: IgwAttachment
+    Properties:
+      RouteTableId: !Ref AppRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  AppSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref AppSubnetA, RouteTableId: !Ref AppRouteTable }
+
+  AppSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref AppSubnetB, RouteTableId: !Ref AppRouteTable }
+
+  # Subnet data TIDAK punya route ke internet sama sekali (terisolasi).
+  DataRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-data-rt' }]
+
+  DataSubnetARouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref DataSubnetA, RouteTableId: !Ref DataRouteTable }
+
+  DataSubnetBRouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref DataSubnetB, RouteTableId: !Ref DataRouteTable }
+
+  # Gateway endpoint S3 (gratis): trafik EC2 -> S3 tidak lewat NAT/internet.
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      VpcEndpointType: Gateway
+      RouteTableIds: [!Ref AppRouteTable]
+
+  # =====================================================================
+  # Security groups: rantai ALB -> App -> DB (least privilege)
+  # =====================================================================
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ALB - HTTP masuk hanya dari CloudFront (atau publik bila CloudFront nonaktif)
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - !If
+          - RestrictAlbToCloudFront
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            SourcePrefixListId: !Ref CloudFrontPrefixListId
+            Description: HTTP dari edge CloudFront saja
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: 0.0.0.0/0
+            Description: HTTP publik
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-alb-sg' }]
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: EC2 aplikasi - port 3000 hanya dari ALB, tanpa SSH (akses via SSM Session Manager)
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3000
+          ToPort: 3000
+          SourceSecurityGroupId: !Ref AlbSecurityGroup
+          Description: Trafik aplikasi dari ALB
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-app-sg' }]
+
+  # Egress ALB dipersempit hanya ke port aplikasi (resource terpisah agar tidak circular).
+  AlbEgressToApp:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref AlbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 3000
+      ToPort: 3000
+      DestinationSecurityGroupId: !Ref AppSecurityGroup
+      Description: ALB ke target EC2
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: RDS MySQL - port 3306 hanya dari security group aplikasi
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          SourceSecurityGroupId: !Ref AppSecurityGroup
+          Description: MySQL dari EC2 aplikasi
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 127.0.0.1/32
+          Description: Tidak ada egress
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-db-sg' }]
+
+  # =====================================================================
+  # Secrets Manager: password DB, API key, dan header rahasia CloudFront->ALB
+  # (dibangkitkan otomatis; tidak pernah ditulis di kode / repo)
+  # =====================================================================
+  DbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub 'Kredensial master RDS ${AWS::StackName}'
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"tbadmin"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+
+  DbSecretAttachment:
+    Type: AWS::SecretsManager::SecretTargetAttachment
+    Properties:
+      SecretId: !Ref DbSecret
+      TargetId: !Ref Database
+      TargetType: AWS::RDS::DBInstance
+
+  ApiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub 'API key operasi tulis ${AWS::StackName} (header x-api-key)'
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: apiKey
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  OriginVerifySecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: UseCloudFront
+    Properties:
+      Description: !Sub 'Header rahasia X-Origin-Verify CloudFront -> ALB ${AWS::StackName}'
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: value
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  # =====================================================================
+  # Data tier: RDS MySQL 8.4 (terenkripsi, privat, TLS wajib, backup otomatis)
+  # =====================================================================
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnet data terisolasi (2 AZ)
+      SubnetIds: [!Ref DataSubnetA, !Ref DataSubnetB]
+
+  DbParameterGroup:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Description: TemuBarang - wajib TLS untuk semua koneksi
+      Family: !Ref DbParameterFamily
+      Parameters:
+        require_secure_transport: '1'
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: mysql
+      EngineVersion: !Ref DbEngineVersion
+      DBInstanceClass: !Ref DbInstanceClass
+      DBName: temubarang
+      MasterUsername: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
+      MasterUserPassword: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      PubliclyAccessible: false
+      MultiAZ: !If [IsMultiAZ, true, false]
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      DBParameterGroupName: !Ref DbParameterGroup
+      VPCSecurityGroups: [!Ref DbSecurityGroup]
+      BackupRetentionPeriod: 1
+      DeleteAutomatedBackups: true
+      DeletionProtection: false
+      AutoMinorVersionUpgrade: true
+      CopyTagsToSnapshot: true
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-mysql' }]
+
+  # =====================================================================
+  # S3: foto barang (privat, terenkripsi, versioning untuk pemulihan)
+  # =====================================================================
+  PhotoBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-photos' }]
+
+  PhotoBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PhotoBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt PhotoBucket.Arn
+              - !Sub '${PhotoBucket.Arn}/*'
+            Condition:
+              Bool: { 'aws:SecureTransport': 'false' }
+
+  # =====================================================================
+  # Observability
+  # =====================================================================
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/app'
+      RetentionInDays: 7
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: !Sub '${AWS::StackName} alarms'
+
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  # =====================================================================
+  # Compute: Launch Template + Auto Scaling Group (2 AZ, self-healing)
+  # =====================================================================
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub '${AWS::StackName}-app-lt'
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-app-lt' }]
+      LaunchTemplateData:
+        ImageId: !Ref LatestAmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Name: !Ref InstanceProfileName
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: !If [UseNat, false, true]
+            Groups: [!Ref AppSecurityGroup]
+            DeleteOnTermination: true
+        MetadataOptions:
+          HttpTokens: required          # IMDSv2 wajib (mitigasi SSRF)
+          HttpPutResponseHopLimit: 1
+          HttpEndpoint: enabled
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 8
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - { Key: Name, Value: !Sub '${AWS::StackName}-app' }
+              - { Key: AppVersion, Value: !Ref AppVersion }
+          - ResourceType: volume
+            Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-app-root' }]
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              # Bootstrap EC2 TemuBarang (Amazon Linux 2023). Log: /var/log/temubarang-bootstrap.log
+              set -uxo pipefail
+              exec > >(tee -a /var/log/temubarang-bootstrap.log) 2>&1
+              REGION=${AWS::Region}
+
+              signal() {
+                /opt/aws/bin/cfn-signal -e "$1" --stack ${AWS::StackName} --resource AutoScalingGroup --region "$REGION" || true
+              }
+              fail() { echo "BOOTSTRAP FAILED: $1"; signal 1; exit 1; }
+
+              # 1) Paket sistem: Node.js 22 (fallback 20), CloudWatch agent, cfn helper
+              dnf -y install aws-cfn-bootstrap amazon-cloudwatch-agent || true
+              NODE_BIN=""
+              for v in 22 20; do
+                if dnf -y install nodejs$v; then
+                  for c in /usr/bin/node-$v /usr/bin/node$v /usr/bin/node; do
+                    if [ -x "$c" ]; then NODE_BIN=$c; break; fi
+                  done
+                fi
+                if [ -n "$NODE_BIN" ]; then break; fi
+              done
+              if [ -z "$NODE_BIN" ]; then dnf -y install nodejs && NODE_BIN=/usr/bin/node; fi
+              "$NODE_BIN" --version || fail "node tidak terpasang"
+
+              # 2) Ambil paket aplikasi dari S3 (lewat VPC gateway endpoint, kredensial dari instance profile)
+              id temubarang || useradd --system --home-dir /opt/temubarang --shell /sbin/nologin temubarang
+              mkdir -p /opt/temubarang /var/log/temubarang
+              aws s3 cp "s3://${ArtifactBucket}/${ArtifactKey}" /tmp/app.tar.gz --region "$REGION" || fail "download artefak"
+              tar -xzf /tmp/app.tar.gz -C /opt/temubarang || fail "ekstrak artefak"
+              chown -R root:root /opt/temubarang
+              chmod -R u=rwX,go=rX /opt/temubarang
+              chown temubarang:temubarang /var/log/temubarang
+
+              # 3) Konfigurasi: hanya endpoint & ARN (BUKAN rahasia). Rahasia diambil runtime dari Secrets Manager.
+              cat > /etc/temubarang.env <<EOF
+              NODE_ENV=production
+              PORT=3000
+              APP_VERSION=${AppVersion}
+              AWS_REGION=${AWS::Region}
+              DB_HOST=${Database.Endpoint.Address}
+              DB_PORT=${Database.Endpoint.Port}
+              DB_NAME=temubarang
+              DB_SECRET_ARN=${DbSecret}
+              API_KEY_SECRET_ARN=${ApiKeySecret}
+              PHOTO_BUCKET=${PhotoBucket}
+              TRUST_PROXY=${TrustProxy}
+              EOF
+              sed -i 's/^ *//' /etc/temubarang.env
+              chmod 600 /etc/temubarang.env
+
+              # 4) Service systemd: auto-restart bila proses crash, hardening sandbox
+              cat > /etc/systemd/system/temubarang.service <<EOF
+              [Unit]
+              Description=TemuBarang API
+              After=network-online.target
+              Wants=network-online.target
+
+              [Service]
+              Type=simple
+              User=temubarang
+              EnvironmentFile=/etc/temubarang.env
+              WorkingDirectory=/opt/temubarang
+              ExecStart=$NODE_BIN src/server.js
+              Restart=always
+              RestartSec=3
+              StandardOutput=append:/var/log/temubarang/app.log
+              StandardError=append:/var/log/temubarang/app.log
+              NoNewPrivileges=true
+              PrivateTmp=true
+              ProtectSystem=strict
+              ProtectHome=true
+              ReadWritePaths=/var/log/temubarang
+
+              [Install]
+              WantedBy=multi-user.target
+              EOF
+              sed -i 's/^ *//' /etc/systemd/system/temubarang.service
+              systemctl daemon-reload
+              systemctl enable --now temubarang
+
+              # 5) CloudWatch Logs: kirim log aplikasi & bootstrap
+              cat > /opt/aws/amazon-cloudwatch-agent/etc/temubarang.json <<EOF
+              {
+                "agent": { "metrics_collection_interval": 60, "run_as_user": "root" },
+                "logs": { "logs_collected": { "files": { "collect_list": [
+                  { "file_path": "/var/log/temubarang/app.log", "log_group_name": "${AppLogGroup}", "log_stream_name": "{instance_id}/app" },
+                  { "file_path": "/var/log/temubarang-bootstrap.log", "log_group_name": "${AppLogGroup}", "log_stream_name": "{instance_id}/bootstrap" }
+                ] } } }
+              }
+              EOF
+              /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+                -c file:/opt/aws/amazon-cloudwatch-agent/etc/temubarang.json || echo "cloudwatch agent gagal (non-fatal)"
+
+              # 6) Tunggu aplikasi siap (DB terhubung) lalu kirim sinyal ke CloudFormation
+              for i in $(seq 1 90); do
+                if curl -fsS http://127.0.0.1:3000/health/ready; then
+                  echo; echo "APP READY"; signal 0; exit 0
+                fi
+                sleep 5
+              done
+              fail "aplikasi tidak siap dalam 7,5 menit"
+            - TrustProxy: !If [UseCloudFront, '2', '1']
+
+  AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: [AppDefaultRouteIgwOrNat, S3GatewayEndpoint]
+    CreationPolicy:
+      ResourceSignal:
+        Count: !Ref DesiredCapacity
+        Timeout: PT15M
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: !Ref DesiredCapacity
+        MaxBatchSize: 1
+        PauseTime: PT15M
+        WaitOnResourceSignals: true
+        SuspendProcesses: [HealthCheck, ReplaceUnhealthy, AZRebalance, AlarmNotification, ScheduledActions]
+    Properties:
+      AutoScalingGroupName: !Sub '${AWS::StackName}-asg'
+      VPCZoneIdentifier: [!Ref AppSubnetA, !Ref AppSubnetB]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      MinSize: !Ref MinSize
+      MaxSize: !Ref MaxSize
+      DesiredCapacity: !Ref DesiredCapacity
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 300
+      TargetGroupARNs: [!Ref TargetGroup]
+      MetricsCollection:
+        - Granularity: 1Minute
+      Tags:
+        - { Key: Project, Value: temubarang, PropagateAtLaunch: true }
+
+  # Resource "penanda" agar ASG menunggu route default (NAT atau IGW) apa pun kondisinya.
+  AppDefaultRouteIgwOrNat:
+    Type: AWS::CloudFormation::WaitConditionHandle
+    Metadata:
+      RouteReady: !If [UseNat, !Ref AppDefaultRouteNat, !Ref AppDefaultRouteIgw]
+
+  CpuTargetTracking:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref AutoScalingGroup
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: 60
+
+  # =====================================================================
+  # Application Load Balancer
+  # =====================================================================
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub '${AWS::StackName}-alb'
+      Scheme: internet-facing
+      Type: application
+      Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+      SecurityGroups: [!Ref AlbSecurityGroup]
+      LoadBalancerAttributes:
+        - { Key: idle_timeout.timeout_seconds, Value: '60' }
+        - { Key: routing.http.drop_invalid_header_fields.enabled, Value: 'true' }
+        - { Key: deletion_protection.enabled, Value: 'false' }
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-tg'
+      VpcId: !Ref Vpc
+      Protocol: HTTP
+      Port: 3000
+      TargetType: instance
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - !If
+          - UseCloudFront
+          - Type: fixed-response
+            FixedResponseConfig:
+              StatusCode: '403'
+              ContentType: application/json
+              MessageBody: '{"error":"akses langsung ke ALB ditolak, gunakan URL CloudFront (HTTPS)"}'
+          - Type: forward
+            TargetGroupArn: !Ref TargetGroup
+
+  # Hanya request yang membawa header rahasia dari CloudFront yang diteruskan ke aplikasi.
+  OriginVerifyRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Condition: UseCloudFront
+    Properties:
+      ListenerArn: !Ref HttpListener
+      Priority: 1
+      Conditions:
+        - Field: http-header
+          HttpHeaderConfig:
+            HttpHeaderName: X-Origin-Verify
+            Values:
+              - !Sub '{{resolve:secretsmanager:${OriginVerifySecret}:SecretString:value}}'
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  # =====================================================================
+  # CloudFront: HTTPS publik (sertifikat default *.cloudfront.net), tanpa cache untuk API
+  # =====================================================================
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: UseCloudFront
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub '${AWS::StackName} - TemuBarang'
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: alb-origin
+            DomainName: !GetAtt LoadBalancer.DNSName
+            CustomOriginConfig:
+              OriginProtocolPolicy: http-only
+              HTTPPort: 80
+              OriginReadTimeout: 30
+              OriginKeepaliveTimeout: 5
+            OriginCustomHeaders:
+              - HeaderName: X-Origin-Verify
+                HeaderValue: !Sub '{{resolve:secretsmanager:${OriginVerifySecret}:SecretString:value}}'
+        DefaultCacheBehavior:
+          TargetOriginId: alb-origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+
+  # =====================================================================
+  # Alarm & dashboard CloudWatch
+  # =====================================================================
+  UnhealthyHostsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-unhealthy-hosts'
+      AlarmDescription: Ada target EC2 yang gagal health check ALB
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - { Name: LoadBalancer, Value: !GetAtt LoadBalancer.LoadBalancerFullName }
+        - { Name: TargetGroup, Value: !GetAtt TargetGroup.TargetGroupFullName }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+
+  Target5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-target-5xx'
+      AlarmDescription: Aplikasi mengembalikan banyak error 5xx
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions:
+        - { Name: LoadBalancer, Value: !GetAtt LoadBalancer.LoadBalancerFullName }
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  DbCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-rds-cpu-high'
+      AlarmDescription: CPU RDS di atas 80% selama 5 menit
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions:
+        - { Name: DBInstanceIdentifier, Value: !Ref Database }
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${AWS::StackName}-dashboard'
+      DashboardBody: !Sub
+        - |
+          {
+            "widgets": [
+              { "type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {
+                  "title": "ALB - request & kode respons", "region": "${AWS::Region}", "stat": "Sum", "period": 60, "view": "timeSeries",
+                  "metrics": [
+                    [ "AWS/ApplicationELB", "RequestCount", "LoadBalancer", "${LbName}" ],
+                    [ ".", "HTTPCode_Target_2XX_Count", ".", "." ],
+                    [ ".", "HTTPCode_Target_4XX_Count", ".", "." ],
+                    [ ".", "HTTPCode_Target_5XX_Count", ".", "." ],
+                    [ ".", "HTTPCode_ELB_5XX_Count", ".", "." ]
+                  ] } },
+              { "type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {
+                  "title": "Target sehat vs tidak sehat", "region": "${AWS::Region}", "stat": "Maximum", "period": 60, "view": "timeSeries",
+                  "metrics": [
+                    [ "AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", "${TgName}", "LoadBalancer", "${LbName}" ],
+                    [ ".", "UnHealthyHostCount", ".", ".", ".", "." ]
+                  ] } },
+              { "type": "metric", "x": 0, "y": 6, "width": 8, "height": 6, "properties": {
+                  "title": "Latensi target (p50 / p95)", "region": "${AWS::Region}", "period": 60, "view": "timeSeries",
+                  "metrics": [
+                    [ "AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", "${LbName}", { "stat": "p50" } ],
+                    [ "...", { "stat": "p95" } ]
+                  ] } },
+              { "type": "metric", "x": 8, "y": 6, "width": 8, "height": 6, "properties": {
+                  "title": "Auto Scaling - instance & CPU", "region": "${AWS::Region}", "period": 60, "view": "timeSeries",
+                  "metrics": [
+                    [ "AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", "${AsgName}", { "stat": "Maximum" } ],
+                    [ "AWS/EC2", "CPUUtilization", "AutoScalingGroupName", "${AsgName}", { "stat": "Average", "yAxis": "right" } ]
+                  ] } },
+              { "type": "metric", "x": 16, "y": 6, "width": 8, "height": 6, "properties": {
+                  "title": "RDS - CPU & koneksi", "region": "${AWS::Region}", "period": 60, "view": "timeSeries",
+                  "metrics": [
+                    [ "AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${DbId}", { "stat": "Average" } ],
+                    [ ".", "DatabaseConnections", ".", ".", { "stat": "Maximum", "yAxis": "right" } ]
+                  ] } }
+            ]
+          }
+        - LbName: !GetAtt LoadBalancer.LoadBalancerFullName
+          TgName: !GetAtt TargetGroup.TargetGroupFullName
+          AsgName: !Ref AutoScalingGroup
+          DbId: !Ref Database
+
+Outputs:
+  AppUrl:
+    Description: URL publik aplikasi
+    Value: !If
+      - UseCloudFront
+      - !Sub 'https://${Distribution.DomainName}'
+      - !Sub 'http://${LoadBalancer.DNSName}'
+  CloudFrontDomain:
+    Condition: UseCloudFront
+    Value: !GetAtt Distribution.DomainName
+  CloudFrontDistributionId:
+    Condition: UseCloudFront
+    Value: !Ref Distribution
+  AlbDnsName:
+    Value: !GetAtt LoadBalancer.DNSName
+  TargetGroupArn:
+    Value: !Ref TargetGroup
+  AutoScalingGroupName:
+    Value: !Ref AutoScalingGroup
+  DbInstanceId:
+    Value: !Ref Database
+  DbEndpoint:
+    Value: !GetAtt Database.Endpoint.Address
+  DbSecretArn:
+    Value: !Ref DbSecret
+  ApiKeySecretArn:
+    Value: !Ref ApiKeySecret
+  PhotoBucketName:
+    Value: !Ref PhotoBucket
+  AppLogGroupName:
+    Value: !Ref AppLogGroup
+  VpcId:
+    Value: !Ref Vpc
+  AlbSecurityGroupId:
+    Value: !Ref AlbSecurityGroup
+  AppSecurityGroupId:
+    Value: !Ref AppSecurityGroup
+  DbSecurityGroupId:
+    Value: !Ref DbSecurityGroup
+  DashboardUrl:
+    Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${AWS::StackName}-dashboard'

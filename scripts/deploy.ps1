@@ -1,0 +1,125 @@
+<#
+.SYNOPSIS
+  Build paket aplikasi, unggah ke S3, lalu deploy / update stack CloudFormation TemuBarang.
+
+.EXAMPLE
+  ./scripts/deploy.ps1                       # deploy default (NAT + CloudFront)
+  ./scripts/deploy.ps1 -NoCloudFront -NoNat  # mode hemat (ALB publik, EC2 ber-IP publik)
+
+  Prasyarat: AWS CLI v2, Node.js >= 20, kredensial Learner Lab di ~/.aws/credentials
+  (AWS Details -> AWS CLI -> Show). Script TIDAK pernah menyimpan kredensial.
+#>
+[CmdletBinding()]
+param(
+  [string]$StackName = 'temubarang',
+  [string]$Region = 'us-east-1',
+  [switch]$NoCloudFront,
+  [switch]$NoNat,
+  [switch]$MultiAZ,
+  [string]$AlarmEmail = '',
+  [switch]$DisableRollback
+)
+
+$ErrorActionPreference = 'Stop'
+$env:AWS_REGION = $Region
+$env:AWS_DEFAULT_REGION = $Region
+$env:AWS_PAGER = ''
+$root = Split-Path -Parent $PSScriptRoot
+
+function Invoke-Aws {
+  $out = & aws @args
+  if ($LASTEXITCODE -ne 0) { throw "aws $($args -join ' ') gagal (exit $LASTEXITCODE)" }
+  return $out
+}
+
+Write-Host "==> Memeriksa identitas AWS" -ForegroundColor Cyan
+$account = Invoke-Aws sts get-caller-identity --query Account --output text
+Write-Host "    Account $account, region $Region"
+
+# 1) Bucket artefak (di luar stack agar paket tersedia sebelum EC2 boot)
+$artifactBucket = "$StackName-artifacts-$account-$Region"
+& aws s3api head-bucket --bucket $artifactBucket 2>$null
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "==> Membuat bucket artefak $artifactBucket" -ForegroundColor Cyan
+  if ($Region -eq 'us-east-1') { Invoke-Aws s3api create-bucket --bucket $artifactBucket | Out-Null }
+  else { Invoke-Aws s3api create-bucket --bucket $artifactBucket --create-bucket-configuration "LocationConstraint=$Region" | Out-Null }
+  Invoke-Aws s3api put-public-access-block --bucket $artifactBucket --public-access-block-configuration `
+    'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true' | Out-Null
+  $encFile = New-TemporaryFile
+  [IO.File]::WriteAllText($encFile.FullName, '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}')
+  Invoke-Aws s3api put-bucket-encryption --bucket $artifactBucket --server-side-encryption-configuration "file://$($encFile.FullName)" | Out-Null
+  Remove-Item $encFile
+}
+
+# 2) Paket aplikasi: src + public + node_modules produksi -> tar.gz
+$sha = (git -C $root rev-parse --short HEAD 2>$null)
+if (-not $sha) { $sha = 'nogit' }
+$version = "1.0.0-$sha-$(Get-Date -Format 'yyyyMMddHHmmss')"
+$stage = Join-Path ([IO.Path]::GetTempPath()) "temubarang-build-$PID"
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Path $stage | Out-Null
+Write-Host "==> Membangun paket aplikasi versi $version" -ForegroundColor Cyan
+Copy-Item -Recurse (Join-Path $root 'app\src'), (Join-Path $root 'app\public') $stage
+Copy-Item (Join-Path $root 'app\package.json'), (Join-Path $root 'app\package-lock.json') $stage
+Push-Location $stage
+try {
+  & npm ci --omit=dev --no-audit --no-fund --loglevel=error
+  if ($LASTEXITCODE -ne 0) { throw 'npm ci gagal' }
+} finally { Pop-Location }
+$tarball = Join-Path ([IO.Path]::GetTempPath()) "app-$version.tar.gz"
+& tar.exe -czf $tarball -C $stage .
+if ($LASTEXITCODE -ne 0) { throw 'tar gagal' }
+$artifactKey = "releases/app-$version.tar.gz"
+Invoke-Aws s3 cp $tarball "s3://$artifactBucket/$artifactKey" --only-show-errors | Out-Null
+Remove-Item -Recurse -Force $stage
+Write-Host "    Terunggah ke s3://$artifactBucket/$artifactKey ($([math]::Round((Get-Item $tarball).Length/1MB,2)) MB)"
+Remove-Item $tarball
+
+# 3) Prefix list CloudFront (agar ALB hanya menerima trafik dari edge CloudFront)
+$prefixList = ''
+if (-not $NoCloudFront) {
+  $prefixList = Invoke-Aws ec2 describe-managed-prefix-lists `
+    --filters 'Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing' `
+    --query 'PrefixLists[0].PrefixListId' --output text
+  if ($prefixList -eq 'None') { $prefixList = '' }
+  Write-Host "    CloudFront origin-facing prefix list: $prefixList"
+}
+
+# 4) Deploy stack
+$params = @(
+  "AppVersion=$version",
+  "ArtifactBucket=$artifactBucket",
+  "ArtifactKey=$artifactKey",
+  "EnableCloudFront=$(if ($NoCloudFront) { 'false' } else { 'true' })",
+  "EnableNatGateway=$(if ($NoNat) { 'false' } else { 'true' })",
+  "DbMultiAZ=$(if ($MultiAZ) { 'true' } else { 'false' })",
+  "CloudFrontPrefixListId=$prefixList"
+)
+if ($AlarmEmail) { $params += "AlarmEmail=$AlarmEmail" }
+
+Write-Host "==> Deploy stack $StackName (pembuatan awal +-20 menit: RDS, NAT, CloudFront)" -ForegroundColor Cyan
+$deployArgs = @('cloudformation', 'deploy', '--stack-name', $StackName,
+  '--template-file', (Join-Path $root 'infra\cloudformation.yaml'),
+  '--parameter-overrides') + $params + @('--tags', 'Project=temubarang', 'Owner=535960', '--no-fail-on-empty-changeset')
+if ($DisableRollback) { $deployArgs += '--disable-rollback' }
+& aws @deployArgs
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "Deploy gagal. Event terakhir:" -ForegroundColor Red
+  & aws cloudformation describe-stack-events --stack-name $StackName --max-items 15 `
+    --query 'StackEvents[?contains(ResourceStatus, `FAILED`)].[LogicalResourceId,ResourceStatusReason]' --output table
+  exit 1
+}
+
+# 5) Simpan output (file ini di-.gitignore)
+$outputs = Invoke-Aws cloudformation describe-stacks --stack-name $StackName --query 'Stacks[0].Outputs' --output json | ConvertFrom-Json
+$map = [ordered]@{}
+foreach ($o in $outputs) { $map[$o.OutputKey] = $o.OutputValue }
+$deployDir = Join-Path $root '.deploy'
+New-Item -ItemType Directory -Force -Path $deployDir | Out-Null
+$map | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $deployDir 'outputs.json')
+
+Write-Host "==> Selesai" -ForegroundColor Green
+$map.GetEnumerator() | ForEach-Object { '{0,-26} {1}' -f $_.Key, $_.Value }
+Write-Host ""
+Write-Host "Ambil API key (jangan di-commit):" -ForegroundColor Yellow
+Write-Host "  aws secretsmanager get-secret-value --secret-id $($map.ApiKeySecretArn) --query SecretString --output text"

@@ -24,7 +24,8 @@ function loadConfig(env = process.env) {
     dbSecretArn: env.DB_SECRET_ARN,
     dbUser: env.DB_USER,
     dbPassword: env.DB_PASSWORD,
-    dbSsl: (env.DB_SSL || 'true') !== 'false',
+    // 'verify' (default, CA Amazon RDS) | 'insecure' (dev lokal: TLS tanpa verifikasi) | 'false'
+    dbSsl: env.DB_SSL || 'verify',
 
     apiKeySecretArn: env.API_KEY_SECRET_ARN,
     apiKey: env.API_KEY,
