@@ -137,15 +137,20 @@ if (-not $Photo -and -not ($env:OS -eq 'Windows_NT')) {
   $Photo = Join-Path $work 'botol-minum.png'
   [IO.File]::WriteAllBytes($Photo, [Convert]::FromBase64String($demoPng))
 }
-if (-not $Photo) {
-  Add-Type -AssemblyName System.Drawing
+if (-not $Photo -and $env:OS -eq 'Windows_NT') {
   $Photo = Join-Path $work 'botol-minum.png'
-  $bmp = New-Object Drawing.Bitmap 480, 270
-  $g = [Drawing.Graphics]::FromImage($bmp)
-  $g.Clear([Drawing.Color]::FromArgb(15, 118, 110))
-  $font = New-Object Drawing.Font 'Segoe UI', 22
-  $g.DrawString("TemuBarang demo`nBotol minum biru`n$(Get-Date -Format 'yyyy-MM-dd HH:mm')", $font, [Drawing.Brushes]::White, 24, 50)
-  $g.Dispose(); $bmp.Save($Photo, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+  try {
+    Add-Type -AssemblyName System.Drawing
+    $bmp = New-Object Drawing.Bitmap 480, 270
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.Clear([Drawing.Color]::FromArgb(15, 118, 110))
+    $font = New-Object Drawing.Font 'Segoe UI', 22
+    $g.DrawString("TemuBarang demo`nBotol minum biru`n$(Get-Date -Format 'yyyy-MM-dd HH:mm')", $font, [Drawing.Brushes]::White, 24, 50)
+    $g.Dispose(); $bmp.Save($Photo, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+  } catch {
+    # System.Drawing tidak tersedia (mis. pwsh tanpa libgdiplus): pakai PNG bawaan
+    [IO.File]::WriteAllBytes($Photo, [Convert]::FromBase64String($demoPng))
+  }
 }
 
 $marker = 'DEMO-' + (Get-Date -Format 'HHmmss')
