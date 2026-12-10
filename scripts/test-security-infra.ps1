@@ -114,9 +114,9 @@ if ($o.DbSecretArn) {
 }
 Push-Location $Root
 $pattern = '(AKIA|ASIA)[A-Z0-9]{16}|aws_secret_access_key|aws_session_token|BEGIN (RSA )?PRIVATE KEY'
-$hits = & git grep -nIE $pattern -- . ':!scripts/test-security-infra.ps1' ':!docs/evidence/**' 2>$null
+$hits = & git grep -nIE $pattern -- . ':!scripts/test-security-infra.ps1' ':!.github/workflows/ci.yml' ':!docs/evidence/**' 2>$null
 Pop-Location
-Add-Check 'Tidak ada kredensial AWS / private key di repository (git grep)' (-not $hits) $(if ($hits) { "temuan: $($hits.Count)" } else { 'pola AKIA/ASIA/aws_secret_access_key/private key: 0 temuan' })
+Add-Check 'Tidak ada kredensial AWS / private key di repository (git grep)' (-not $hits) $(if ($hits) { "temuan: $($hits.Count)" } else { 'pola AKIA/ASIA/aws_secret_access_key/aws_session_token/private key: 0 temuan (dikecualikan: file yang memuat regex pemindai itu sendiri)' })
 
 # ---------- CloudFront & ALB ----------
 if ($o.CloudFrontDistributionId) {

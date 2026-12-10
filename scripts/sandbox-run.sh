@@ -60,6 +60,19 @@ if [ "$MODE" = all ] || [ "$MODE" = tests ]; then
   status "tes selesai rc=$rc"
 fi
 
+# Ulang sebagian: uji keamanan infra + skenario kegagalan tertentu (SCENARIOS="C,D,E")
+if [ "$MODE" = retest ]; then
+  status "retest mulai (infra + skenario ${SCENARIOS:-C,D,E})"
+  [ -d app/node_modules ] || (cd app && npm ci --no-audit --no-fund --loglevel=error) > /root/npm.log 2>&1
+  {
+    pwsh -NoProfile -File scripts/test-security-infra.ps1
+    pwsh -NoProfile -Command "& ./scripts/test-failure-recovery.ps1 -Scenarios $(echo "${SCENARIOS:-C,D,E}" | sed "s/[^A-E,]//g")"
+  } > /root/tests-retest.log 2>&1; rc=$?
+  put /root/tests-retest.log tests-retest.log
+  bundle
+  status "retest selesai rc=$rc"
+fi
+
 if [ "$MODE" = cleanup ]; then
   status "cleanup mulai"
   pwsh -NoProfile -File scripts/cleanup.ps1 -Force > /root/cleanup.log 2>&1; rc=$?

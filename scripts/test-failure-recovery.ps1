@@ -107,12 +107,26 @@ if ($Scenarios -contains 'C') {
   Start-Sleep -Seconds 10
   $prefs = Join-Path $RawDir 'C-prefs.json'
   Write-Utf8 $prefs '{"MinHealthyPercentage":100,"MaxHealthyPercentage":150,"InstanceWarmup":60}'
-  $rid = Invoke-AwsText autoscaling start-instance-refresh --auto-scaling-group-name $o.AutoScalingGroupName --preferences "file://$prefs" --query InstanceRefreshId
-  Add-TestEvent $ev "Instance refresh dimulai ($rid): semua instance lama diganti satu per satu (launch dulu, baru terminate)"
-  $last = ''
+  $rid = & aws autoscaling start-instance-refresh --auto-scaling-group-name $o.AutoScalingGroupName --preferences "file://$prefs" --query InstanceRefreshId --output text 2>$null
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $prevA = @{}
-  while ($sw.Elapsed.TotalMinutes -lt 25) {
+  $mode = 'instance refresh'
+  if ($LASTEXITCODE -ne 0 -or -not $rid) {
+    # Lab dengan SCP yang menolak autoscaling:StartInstanceRefresh (mis. AWS Academy Sandbox):
+    # rolling replacement manual -> ganti instance lama satu per satu, tunggu kapasitas sehat penuh sebelum lanjut.
+    $mode = 'rolling replacement manual'
+    Add-TestEvent $ev "StartInstanceRefresh ditolak oleh SCP lab -> rolling replacement manual (satu per satu, tunggu 2 target healthy sebelum lanjut)"
+    foreach ($old in @((Get-AsgInstanceMap $o).Keys)) {
+      Add-TestEvent $ev "Ganti instance lama $old (terminate; ASG meluncurkan pengganti)"
+      & aws ec2 terminate-instances --instance-ids $old --query 'TerminatingInstances[0].CurrentState.Name' --output text | Out-Null
+      [void](Watch-Recovery $o $ev -Desired 2 -TimeoutSec 900 -MustBeGone @($old))
+    }
+    $rid = $null
+  } else {
+    Add-TestEvent $ev "Instance refresh dimulai ($rid): semua instance lama diganti satu per satu (launch dulu, baru terminate)"
+  }
+  $last = ''
+  while ($rid -and $sw.Elapsed.TotalMinutes -lt 25) {
     $r = (Invoke-AwsJson autoscaling describe-instance-refreshes --auto-scaling-group-name $o.AutoScalingGroupName --instance-refresh-ids $rid).InstanceRefreshes[0]
     $am = Get-AsgInstanceMap $o
     foreach ($k in $am.Keys) { if ($prevA[$k] -ne $am[$k]) { Add-TestEvent $ev "ASG instance $k -> $($am[$k])" } }
@@ -128,8 +142,8 @@ if ($Scenarios -contains 'C') {
   Start-Sleep -Seconds 10
   Stop-AvailabilityMonitor $m
   Write-Report $m $ev '04-failure-C-instance-refresh.md' 'Uji C - Seluruh instance EC2 diganti (stateless app tier)' `
-    "**Skenario:** seluruh instance EC2 diganti dengan instance baru (instance refresh, MinHealthy 100% / MaxHealthy 150%).\n\n**Harapan:** tidak ada data yang hilang karena state disimpan di RDS dan S3 (bukan disk EC2), dan pengguna tetap terlayani selama penggantian (rolling)."
-  & node tests/e2e/persistence.mjs verify 'setelah SEMUA instance EC2 diganti (instance refresh)' '02-persistence-2-after-instance-refresh.md'
+    "**Skenario:** seluruh instance EC2 diganti dengan instance baru ($mode; instance refresh MinHealthy 100% / MaxHealthy 150%, atau bila API itu diblokir SCP lab: terminate satu per satu dan menunggu pengganti sehat).\n\n**Harapan:** tidak ada data yang hilang karena state disimpan di RDS dan S3 (bukan disk EC2), dan pengguna tetap terlayani selama penggantian (rolling)."
+  & node tests/e2e/persistence.mjs verify 'setelah SEMUA instance EC2 diganti' '02-persistence-2-after-instance-refresh.md'
 }
 
 # ---------- D: RDS reboot ----------
