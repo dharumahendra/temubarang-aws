@@ -228,7 +228,8 @@ Opsi `deploy.ps1`: `-NoCloudFront` (ALB publik HTTP), `-NoNat` (EC2 diberi IP pu
 
 Deployment bukti di repo ini dijalankan di **AWS Academy Cloud Foundations – Sandbox** (us-east-1). Di lingkungan itu
 CloudShell dan WebSocket Session Manager tidak bisa dibuka dari jaringan penguji, upload file lewat Console dibatasi,
-dan `secretsmanager:GetRandomPassword` ditolak. Solusinya, tanpa menyalin kredensial ke mana pun:
+dan **Secrets Manager tidak diizinkan** untuk `LabRole` (`CreateSecret`/`GetRandomPassword` ditolak). Solusinya, tanpa
+menyalin kredensial ke mana pun:
 
 1. Luncurkan satu EC2 sementara **`temubarang-deployer`** (AL2023, t3.small, `LabInstanceProfile`, tanpa key pair/SSH)
    dengan user data:
@@ -238,14 +239,17 @@ dan `secretsmanager:GetRandomPassword` ditolak. Solusinya, tanpa menyalin kreden
    ```
 2. [`scripts/deployer-userdata.sh`](scripts/deployer-userdata.sh) memasang git, Node.js 22, dan PowerShell 7, meng-clone
    repo, lalu menjalankan [`scripts/sandbox-run.sh`](scripts/sandbox-run.sh):
-   `deploy.ps1 -ArtifactUrl <aset GitHub Release v1.0.0> -LocalSecrets`, kemudian `run-all-tests.ps1`.
+   `deploy.ps1 -ArtifactUrl <aset GitHub Release v1.1.0> -SsmSecrets`, kemudian `run-all-tests.ps1`.
 3. Progres (`status.txt`), log, dan bundel bukti diunggah ke bucket privat `temubarang-evidence-<akun>` lalu disalin
    ke `docs/evidence/`. Perintah lanjutan (mis. `MODE=cleanup`) dikirim lewat **SSM Run Command**.
 
 `-ArtifactUrl` membuat EC2 mengunduh paket aplikasi dari GitHub Release (lewat NAT), bukan dari bucket artefak S3.
-`-LocalSecrets` membangkitkan password DB, API key, dan header origin dengan RNG kriptografis di deployer, lalu
-mengirimnya sebagai parameter **NoEcho** ke Secrets Manager (`SecretString`). Nilainya tidak pernah dicetak atau
-disimpan ke disk. Di Learner Lab biasa, Secrets Manager tetap membangkitkannya sendiri (`GenerateSecretString`).
+`-SsmSecrets` (parameter template `SecretStore=ssm`) membangkitkan password DB dan API key dengan RNG kriptografis,
+lalu menyimpannya sebagai **SSM Parameter Store `SecureString`** (terenkripsi KMS `aws/ssm`) dengan nama
+`/<stack>/db-password` dan `/<stack>/api-key`. RDS membacanya lewat dynamic reference `{{resolve:ssm-secure:...}}`,
+sedangkan aplikasi membacanya saat runtime (`GetParameter WithDecryption`) lewat instance profile. User data hanya
+berisi **nama** parameter. Header rahasia CloudFront→ALB dikirim sebagai parameter **NoEcho**. Di Learner Lab biasa,
+default-nya tetap Secrets Manager (`SecretStore=secretsmanager`, `GenerateSecretString`).
 
 **Update aplikasi.** Ubah kode → jalankan `./scripts/deploy.ps1` lagi. Versi baru diunggah sebagai objek S3 baru,
 parameter `ArtifactKey` berubah, Launch Template mendapat versi baru, lalu CloudFormation melakukan **rolling update**
@@ -285,7 +289,7 @@ terhadap deployment nyata. API key disamarkan (`****xxxx`) dan tanda tangan pres
 |---|---|
 | Edge | HTTPS via CloudFront (redirect HTTP→HTTPS), HSTS, ALB hanya menerima prefix list CloudFront **dan** header rahasia (default action 403) |
 | Jaringan | EC2 di subnet privat tanpa IP publik; RDS di subnet tanpa route internet; rantai SG ALB→App→DB; tidak ada port SSH (SSM Session Manager) |
-| Identitas & rahasia | IAM instance profile (tanpa access key di server), IMDSv2 wajib; password DB, API key, dan header origin dibangkitkan & disimpan di Secrets Manager |
+| Identitas & rahasia | IAM instance profile (tanpa access key di server), IMDSv2 wajib; password DB, API key, dan header origin dibangkitkan acak & disimpan di Secrets Manager (atau SSM SecureString/KMS pada mode `SecretStore=ssm`), tidak pernah di kode/user data |
 | Data | RDS terenkripsi (KMS) + TLS wajib (`require_secure_transport=1`, CA RDS diverifikasi), backup otomatis/PITR; S3 Block Public Access, SSE-S3, versioning, deny non-TLS, presigned URL 5 menit; EBS terenkripsi |
 | Aplikasi | API key (perbandingan *timing-safe*) untuk operasi tulis, validasi skema + tolak field asing (mass assignment), query berparameter (anti SQLi), frontend `textContent` + CSP `script-src 'self'` (anti XSS), cek *magic bytes* + batas 2 MB untuk upload, body JSON ≤ 10 KB, rate limit (120/menit baca, 30/menit tulis), `helmet` security headers, error tanpa stack trace |
 | Repository | `.gitignore` untuk kredensial/output, CI memindai pola access key/private key |

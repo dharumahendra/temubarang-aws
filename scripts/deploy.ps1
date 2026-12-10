@@ -121,8 +121,14 @@ if ($SsmSecrets) {
   foreach ($p in @(@{ Name = "/$StackName/db-password"; Len = 32 }, @{ Name = "/$StackName/api-key"; Len = 40 })) {
     & aws ssm get-parameter --name $p.Name --query Parameter.Name --output text 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
-      Invoke-Aws ssm put-parameter --name $p.Name --type SecureString --value (New-RandomToken $p.Len) `
-        --description "TemuBarang $StackName (dibangkitkan deploy.ps1)" --tags Key=Project,Value=temubarang | Out-Null
+      # Nilai lewat file sementara (bukan argumen) agar tidak muncul di daftar proses maupun pesan error/log.
+      $tmp = [IO.Path]::GetTempFileName()
+      try {
+        [IO.File]::WriteAllText($tmp, (New-RandomToken $p.Len))
+        & aws ssm put-parameter --name $p.Name --type SecureString --value "file://$tmp" `
+          --description "TemuBarang $StackName (dibangkitkan deploy.ps1)" --tags 'Key=Project,Value=temubarang' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "aws ssm put-parameter $($p.Name) gagal (exit $LASTEXITCODE)" }
+      } finally { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
       Write-Host "    SSM SecureString $($p.Name) dibuat (nilai acak, tidak ditampilkan)"
     }
   }
