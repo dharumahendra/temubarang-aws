@@ -177,11 +177,12 @@ infra/cloudformation.yaml Seluruh infrastruktur AWS (IaC)
 scripts/deploy.ps1        Build paket → upload S3 → deploy/update stack
 scripts/cleanup.ps1       Hapus semua resource + verifikasi
 scripts/run-all-tests.ps1 Jalankan seluruh pengujian → docs/evidence/
+scripts/demo-api.ps1      Demo API langkah demi langkah untuk video (tanpa UI)
 scripts/test-*.ps1        Uji keamanan infrastruktur & kegagalan/pemulihan
 tests/e2e/                Uji end-to-end (fungsional, keamanan, persistensi, monitor ketersediaan)
 docs/evidence/            Bukti pengujian (log request/response, timeline failover)
 docs/img/                 Diagram arsitektur (SVG/PNG) & screenshot
-docs/VIDEO_SCRIPT.md      Naskah video demo
+docs/VIDEO_SCRIPT.md      Naskah video demo (API + AWS Console)
 .github/workflows/ci.yml  CI: unit test, cfn-lint, pemindaian kredensial
 ```
 
